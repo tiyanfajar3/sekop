@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#3e2c23" />
+  <title>SEKOP POS — Firebase</title>
+  <style>
+    :root {
+      --bg: #f6f3ee;
+      --card: #ffffff;
+      --ink: #241914;
+      --muted: #6c6058;
+      --coffee: #3e2c23;
+      --sage: #5c735d;
+      --line: #e7e0d6;
+      --warn: #b45309;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--ink); }
+    header {
+      position: sticky; top: 0; z-index: 10;
+      background: var(--coffee); color: #fff;
+      padding: 14px 16px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+    }
+    .tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+    .tab { background: rgba(255,255,255,.14); color: #fff; border: 0; padding: 8px 12px; border-radius: 999px; cursor: pointer; font-weight: 600; }
+    .tab.active { background: #fff; color: var(--coffee); }
+    main { max-width: 1120px; margin: 16px auto; padding: 0 16px 40px; display: grid; gap: 16px; }
+    .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+    @media (max-width: 820px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; }
+    .muted { color: var(--muted); font-size: 13px; }
+    .pos-grid { display: grid; grid-template-columns: 1.35fr 1fr; gap: 16px; }
+    @media (max-width: 860px) { .pos-grid { grid-template-columns: 1fr; } }
+    .cats { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 8px; margin-bottom: 10px; }
+    .chip { border: 1px solid var(--line); background: #faf8f4; padding: 6px 12px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
+    .chip.active { background: var(--coffee); color: #fff; border-color: var(--coffee); }
+    .menu-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+    .menu-card { border: 1px solid var(--line); background: #fcfbf9; border-radius: 14px; padding: 12px; text-align: left; cursor: pointer; }
+    .menu-card:active { transform: scale(.99); }
+    .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px dashed var(--line); font-size: 14px; }
+    input, select, button { font-size: 14px; }
+    input, select { width: 100%; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+    .btn { border: 0; border-radius: 10px; padding: 10px 12px; font-weight: 600; cursor: pointer; }
+    .btn-primary { background: var(--sage); color: #fff; }
+    .btn-coffee { background: var(--coffee); color: #fff; }
+    .btn-soft { background: #efe9df; color: var(--ink); }
+    .btn-warn { background: #fef3c7; color: var(--warn); }
+    .stack { display: grid; gap: 10px; }
+    .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; background: #efe9df; }
+    .hidden { display: none; }
+    .login-wrap { min-height: 100vh; display: grid; place-items: center; padding: 16px; }
+  </style>
+</head>
+<body>
+  <!-- LAYAR LOGIN -->
+  <section id="loginScreen" class="login-wrap">
+    <div class="card stack" style="width:100%; max-width:380px;">
+      <div>
+        <h2 style="margin:0;">Masuk SEKOP POS</h2>
+        <div class="muted">Pilih akses sesuai peran: Owner atau Kasir.</div>
+      </div>
+
+      <div class="two">
+        <button type="button" class="btn btn-coffee role-hint" data-role="owner">Mode Owner</button>
+        <button type="button" class="btn btn-soft role-hint" data-role="kasir">Mode Kasir</button>
+      </div>
+
+      <form id="loginForm" class="stack">
+        <input id="loginEmail" type="email" required placeholder="Email akun (owner / kasir)" />
+        <input id="loginPassword" type="password" required placeholder="Password" />
+        <button type="submit" class="btn btn-primary">Login</button>
+      </form>
+
+      <div id="loginError" class="muted" style="color:#991b1b;"></div>
+    </div>
+  </section>
+
+  <!-- APLIKASI UTAMA -->
+  <div id="appShell" class="hidden">
+    <header>
+      <div>
+        <strong>SEKOP POS</strong>
+        <div class="muted" style="color:#e6ddd3;" id="syncStatus">Menghubungkan ke Firebase...</div>
+      </div>
+      <div class="tabs">
+        <button class="tab active" data-tab="kasir">Kasir</button>
+        <button class="tab" data-tab="openbill">Open Bill (<span id="openBillCount">0</span>)</button>
+        <button class="tab owner-only" data-tab="menu">Kelola Menu</button>
+        <button class="tab" data-tab="shift">Shift & Laporan</button>
+        <button class="tab" id="logoutBtn" type="button">Keluar</button>
+      </div>
+    </header>
+
+    <main>
+      <section class="stats">
+        <div class="card"><div class="muted">Omzet Hari Ini</div><strong id="statOmzet" style="font-size:20px;">Rp0</strong></div>
+        <div class="card"><div class="muted">Transaksi Valid</div><strong id="statTrx" style="font-size:20px;">0</strong></div>
+        <div class="card"><div class="muted">Tunai / QRIS</div><strong id="statSplitPay" style="font-size:15px;">Rp0 / Rp0</strong></div>
+        <div class="card"><div class="muted">Est. 50:50</div><strong id="statHalf" style="font-size:15px;">Rp0 / Rp0</strong></div>
+      </section>
+
+      <!-- TAB KASIR -->
+      <section id="tab-kasir" class="pos-grid">
+        <div class="card">
+          <div class="cats" id="catList"></div>
+          <div class="menu-grid" id="menuGrid"></div>
+        </div>
+
+        <div class="card stack">
+          <div class="row" style="border:0; padding:0;">
+            <h3 style="margin:0;">Pesanan Aktif</h3>
+            <button class="btn btn-soft" id="clearCartBtn" type="button">Kosongkan</button>
+          </div>
+          <input id="customerNote" placeholder="Nama pelanggan / meja (opsional)" />
+          <div id="cartItems" class="muted">Belum ada item dipilih.</div>
+          <div class="row"><strong>Total</strong><strong id="cartTotal">Rp0</strong></div>
+          <div class="two">
+            <select id="payMethod">
+              <option value="Tunai">Tunai</option>
+              <option value="QRIS">QRIS</option>
+            </select>
+            <input id="cashReceived" type="number" placeholder="Uang diterima (Tunai)" />
+          </div>
+          <div class="muted">Kembalian: <strong id="changeText">Rp0</strong></div>
+          <div class="two">
+            <button class="btn btn-soft" id="saveOpenBillBtn" type="button">Simpan Open Bill</button>
+            <button class="btn btn-primary" id="checkoutBtn" type="button">Bayar & Simpan</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB OPEN BILL -->
+      <section id="tab-openbill" class="card hidden">
+        <h3 style="margin-top:0;">Open Bill / Pesanan Tersimpan</h3>
+        <div id="openBillList" class="stack muted">Belum ada open bill.</div>
+      </section>
+
+      <!-- TAB KELOLA MENU -->
+      <section id="tab-menu" class="pos-grid hidden owner-only">
+        <div class="card stack">
+          <h3 style="margin:0;">Tambah / Edit Menu</h3>
+          <input type="hidden" id="menuId" />
+          <input id="menuName" placeholder="Nama menu (misal: Kopi Susu Gula Aren)" />
+          <div class="two">
+            <input id="menuCategory" placeholder="Kategori (White Coffee, Non-Coffee)" />
+            <input id="menuPrice" type="number" placeholder="Harga (misal: 18000)" />
+          </div>
+          <div class="two">
+            <button class="btn btn-coffee" id="saveMenuBtn" type="button">Simpan Menu</button>
+            <button class="btn btn-soft" id="resetMenuBtn" type="button">Batal Edit</button>
+          </div>
+        </div>
+        <div class="card">
+          <h3 style="margin-top:0;">Daftar Menu</h3>
+          <div id="manageMenuList"></div>
+        </div>
+      </section>
+
+      <!-- TAB SHIFT & LAPORAN -->
+      <section id="tab-shift" class="pos-grid hidden">
+        <div class="card stack">
+          <h3 style="margin:0;">Tutup Shift Kasir</h3>
+          <input id="modalAwal" type="number" placeholder="Modal awal laci tunai (Rp)" />
+          <input id="actualCash" type="number" placeholder="Uang tunai fisik di laci saat tutup (Rp)" />
+          <div class="muted" id="shiftPreview">Ekspektasi Tunai: Rp0 | Selisih: Rp0</div>
+          <button class="btn btn-coffee" id="closeShiftBtn" type="button">Simpan Tutup Shift</button>
+          <div class="two">
+            <button class="btn btn-soft" id="exportCsvBtn" type="button">Export CSV Hari Ini</button>
+          </div>
+          <div id="shiftHistory" class="muted"></div>
+        </div>
+
+        <div class="card">
+          <h3 style="margin-top:0;">Riwayat Transaksi (Real-Time)</h3>
+          <div id="trxHistory"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
