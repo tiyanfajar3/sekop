@@ -1,0 +1,2 @@
+# sekop
+Sekop KASIR
