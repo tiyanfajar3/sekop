@@ -75,6 +75,8 @@ function normalizeTransaction(raw: Partial<Transaction>): Transaction | null {
     paid,
     change,
     createdAt: raw.createdAt || new Date().toISOString(),
+    ...(raw.isBackdated === true ? { isBackdated: true } : {}),
+    ...(typeof raw.recordedAt === 'string' && raw.recordedAt ? { recordedAt: raw.recordedAt } : {}),
   };
 }
 

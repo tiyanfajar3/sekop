@@ -31,7 +31,10 @@ export function formatReceiptText(transaction: Transaction): string {
     centerText('Seduhan Tenang di Sela Hari'),
     DIVIDER,
     rowText('No. Trx', transaction.receiptNo),
-    rowText('Waktu', formatDateTime(transaction.createdAt)),
+    rowText(
+      'Waktu',
+      `${formatDateTime(transaction.createdAt)}${transaction.isBackdated ? ' (Backdate)' : ''}`
+    ),
     rowText('a.n.', customerName),
     rowText('Metode', methodLabel),
     rowText('Item', `${totalItems} pcs`),

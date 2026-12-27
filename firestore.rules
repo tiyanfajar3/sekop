@@ -63,7 +63,7 @@ service cloud.firestore {
 
     // ---------- Transaksi POS ----------
     // Kasir & Owner boleh membaca dan mencatat transaksi baru.
-    // Hanya Owner yang boleh mengubah atau menghapus transaksi.
+    // Hanya Owner yang boleh membuat transaksi backdate, mengubah, atau menghapus transaksi.
     match /transactions/{trxId} {
       allow read: if isKasirOrOwner();
       allow create: if isKasirOrOwner()
@@ -71,16 +71,42 @@ service cloud.firestore {
         && request.resource.data.total >= 0
         && request.resource.data.paymentMethod in ['cash', 'qris']
         && request.resource.data.items is list
+        && request.resource.data.createdAt is string
         && (
           !('note' in request.resource.data)
           || request.resource.data.note == null
           || (request.resource.data.note is string && request.resource.data.note.size() <= 500)
+        )
+        && (
+          !('isBackdated' in request.resource.data)
+          || request.resource.data.isBackdated is bool
+        )
+        && (
+          !('recordedAt' in request.resource.data)
+          || request.resource.data.recordedAt == null
+          || request.resource.data.recordedAt is string
+        )
+        && (
+          isOwner()
+          || (
+            (!('isBackdated' in request.resource.data) || request.resource.data.isBackdated == false)
+            && !('recordedAt' in request.resource.data)
+          )
         );
       allow update: if isOwner()
         && (
           !('note' in request.resource.data)
           || request.resource.data.note == null
           || (request.resource.data.note is string && request.resource.data.note.size() <= 500)
+        )
+        && (
+          !('isBackdated' in request.resource.data)
+          || request.resource.data.isBackdated is bool
+        )
+        && (
+          !('recordedAt' in request.resource.data)
+          || request.resource.data.recordedAt == null
+          || request.resource.data.recordedAt is string
         );
       allow delete: if isOwner();
     }

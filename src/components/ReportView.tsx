@@ -292,6 +292,7 @@ export function ReportView({
         trx.receiptNo,
         trx.customerName || 'umum',
         trx.note || '',
+        trx.isBackdated ? 'backdate susulan manual' : '',
         paymentLabel,
         itemNames,
         dateStr,
@@ -693,8 +694,13 @@ export function ReportView({
                   paginatedTransactions.map((trx) => (
                     <tr key={trx.id} className="align-top transition-colors hover:bg-[#F9FAFB]">
                       <td className="whitespace-nowrap px-4 py-3.5">
-                        <div className="font-mono text-xs font-bold text-[#111827] tabular-nums">
-                          {trx.receiptNo}
+                        <div className="flex items-center gap-1.5 font-mono text-xs font-bold text-[#111827] tabular-nums">
+                          <span>{trx.receiptNo}</span>
+                          {trx.isBackdated && (
+                            <span className="rounded border border-[#FCD34D] bg-[#FFFBEB] px-1.5 py-0.5 font-sans text-[10px] font-bold text-[#92400E]">
+                              Backdate
+                            </span>
+                          )}
                         </div>
                         <div className="mt-0.5 text-[11px] text-[#6B7280] tabular-nums">
                           {formatDateTime(trx.createdAt)}
@@ -808,8 +814,13 @@ export function ReportView({
               <div key={trx.id} className="rounded-xl border border-[#E5E7EB] bg-white p-4">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="font-mono text-xs font-bold text-[#111827] tabular-nums">
-                      {trx.receiptNo}
+                    <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs font-bold text-[#111827] tabular-nums">
+                      <span>{trx.receiptNo}</span>
+                      {trx.isBackdated && (
+                        <span className="rounded border border-[#FCD34D] bg-[#FFFBEB] px-1.5 py-0.5 font-sans text-[10px] font-bold text-[#92400E]">
+                          Backdate
+                        </span>
+                      )}
                     </div>
                     <div className="mt-0.5 text-[11px] text-[#6B7280] tabular-nums">
                       a.n.{' '}
@@ -1051,7 +1062,14 @@ export function ReportView({
                 filteredTransactions.map((trx) => (
                   <tr key={trx.id} className="align-top">
                     <td className="border border-[#D1D5DB] px-2 py-1.5 whitespace-nowrap font-mono">
-                      <div className="font-bold">{trx.receiptNo}</div>
+                      <div className="font-bold">
+                        {trx.receiptNo}
+                        {trx.isBackdated && (
+                          <span className="ml-1 font-sans text-[9px] font-bold text-[#92400E]">
+                            (Backdate)
+                          </span>
+                        )}
+                      </div>
                       <div className="text-[9.5px] text-[#4B5563]">
                         {formatDateTime(trx.createdAt)}
                       </div>

@@ -101,7 +101,7 @@ import {
   DEFAULT_EMPLOYEE_WAGES,
   DEFAULT_EXPENSE_CATEGORIES,
 } from './data/seed';
-import { generateId } from './utils/format';
+import { generateId, generateReceiptNo } from './utils/format';
 import { SekopLogo } from './components/SekopLogo';
 import { IntroGate } from './components/IntroGate';
 import { PosView } from './components/PosView';
@@ -565,16 +565,32 @@ export default function App() {
     setCart([]);
   };
 
-  // Transactions (Kasir & Owner can create; Owner only can delete)
+  // Transactions (Kasir & Owner can create; Owner only can backdate or delete)
   const handleCompleteTransaction = (transaction: Transaction) => {
+    const now = new Date();
+    const safeTransaction: Transaction = isOwnerRole
+      ? transaction
+      : {
+          id: transaction.id,
+          receiptNo: generateReceiptNo(now),
+          customerName: transaction.customerName,
+          note: transaction.note ?? '',
+          paymentMethod: transaction.paymentMethod,
+          items: transaction.items,
+          total: transaction.total,
+          paid: transaction.paid,
+          change: transaction.change,
+          createdAt: now.toISOString(),
+        };
+
     setTransactions((prev) => {
-      const next = [transaction, ...prev];
+      const next = [safeTransaction, ...prev];
       saveTransactions(next);
       return next;
     });
-    setActiveReceipt({ transaction, mode: 'checkout' });
+    setActiveReceipt({ transaction: safeTransaction, mode: 'checkout' });
 
-    void createTransactionDoc(transaction).catch((error) => {
+    void createTransactionDoc(safeTransaction).catch((error) => {
       showToast(`Gagal sinkronisasi transaksi: ${formatFirebaseErrorMessage(error)}`);
     });
   };
@@ -1139,6 +1155,7 @@ export default function App() {
             categories={categories}
             cart={cart}
             qrisImage={qrisImage}
+            userProfile={userProfile}
             onAddToCart={handleAddToCart}
             onUpdateQty={handleUpdateQty}
             onRemoveFromCart={handleRemoveFromCart}

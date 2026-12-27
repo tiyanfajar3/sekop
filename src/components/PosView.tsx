@@ -16,9 +16,18 @@ import {
   User,
   Settings2,
   MessageSquareText,
+  CalendarClock,
 } from 'lucide-react';
-import { CartItem, CategoryItem, MenuItem, PaymentMethod, Transaction } from '../types';
 import {
+  CartItem,
+  CategoryItem,
+  MenuItem,
+  PaymentMethod,
+  Transaction,
+  UserProfile,
+} from '../types';
+import {
+  formatDateTime,
   formatPlainNumber,
   formatRupiah,
   generateId,
@@ -34,6 +43,7 @@ interface PosViewProps {
   categories: CategoryItem[];
   cart: CartItem[];
   qrisImage: string | null;
+  userProfile: UserProfile | null;
   onAddToCart: (item: MenuItem) => void;
   onUpdateQty: (menuId: string, delta: number) => void;
   onRemoveFromCart: (menuId: string) => void;
@@ -45,11 +55,65 @@ interface PosViewProps {
   resetSignal: number;
 }
 
+function getLocalDateInput(d: Date): string {
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function getLocalTimeInput(d: Date): string {
+  const hours = String(d.getHours()).padStart(2, '0');
+  const minutes = String(d.getMinutes()).padStart(2, '0');
+  return `${hours}:${minutes}`;
+}
+
+function buildEffectiveDate(dateStr: string, timeStr: string, fallback: Date): Date | null {
+  const dateParts = dateStr.split('-').map(Number);
+  if (dateParts.length !== 3 || dateParts.some((n) => !Number.isFinite(n))) {
+    return null;
+  }
+  const [y, m, d] = dateParts;
+  if (y < 2000 || m < 1 || m > 12 || d < 1 || d > 31) {
+    return null;
+  }
+
+  let hh = fallback.getHours();
+  let mm = fallback.getMinutes();
+  if (timeStr) {
+    const timeParts = timeStr.split(':').map(Number);
+    if (
+      timeParts.length !== 2 ||
+      !Number.isFinite(timeParts[0]) ||
+      !Number.isFinite(timeParts[1]) ||
+      timeParts[0] < 0 ||
+      timeParts[0] > 23 ||
+      timeParts[1] < 0 ||
+      timeParts[1] > 59
+    ) {
+      return null;
+    }
+    hh = timeParts[0];
+    mm = timeParts[1];
+  }
+
+  const candidate = new Date(y, m - 1, d, hh, mm, 0, 0);
+  if (
+    candidate.getFullYear() !== y ||
+    candidate.getMonth() !== m - 1 ||
+    candidate.getDate() !== d
+  ) {
+    return null;
+  }
+  return candidate;
+}
+
 export function PosView({
   menuItems,
   categories,
   cart,
   qrisImage,
+  userProfile,
   onAddToCart,
   onUpdateQty,
   onRemoveFromCart,
@@ -60,6 +124,10 @@ export function PosView({
   setMobileCartOpen,
   resetSignal,
 }: PosViewProps) {
+  const isOwner = Boolean(
+    userProfile && userProfile.isActive && userProfile.role === 'owner'
+  );
+
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('Semua');
   const [customerName, setCustomerName] = useState('');
@@ -69,15 +137,24 @@ export function PosView({
   const [showCalculator, setShowCalculator] = useState(true);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [localCalcReset, setLocalCalcReset] = useState(0);
+  const [backdateEnabled, setBackdateEnabled] = useState(false);
+  const [backdateDate, setBackdateDate] = useState(() => getLocalDateInput(new Date()));
+  const [backdateTime, setBackdateTime] = useState(() => getLocalTimeInput(new Date()));
+  const [backdateError, setBackdateError] = useState<string | null>(null);
 
   // Sync reset when "Pesanan Baru" is pressed after receipt
   const [prevResetSignal, setPrevResetSignal] = useState(resetSignal);
   if (resetSignal !== prevResetSignal) {
+    const freshNow = new Date();
     setPrevResetSignal(resetSignal);
     setCustomerName('');
     setOrderNote('');
     setPaymentMethod('cash');
     setPaidRaw('');
+    setBackdateEnabled(false);
+    setBackdateDate(getLocalDateInput(freshNow));
+    setBackdateTime(getLocalTimeInput(freshNow));
+    setBackdateError(null);
     setLocalCalcReset((n) => n + 1);
   }
 
@@ -165,15 +242,54 @@ export function PosView({
     setPaidRaw(amount > 0 ? formatPlainNumber(amount) : '');
   };
 
+  const todayStr = getLocalDateInput(new Date());
+  const useBackdate = isOwner && backdateEnabled;
+  const previewEffectiveDate = useBackdate
+    ? buildEffectiveDate(backdateDate, backdateTime, new Date())
+    : null;
+
+  const handleToggleBackdate = () => {
+    if (!isOwner) return;
+    setBackdateError(null);
+    setBackdateEnabled((prev) => {
+      const next = !prev;
+      if (next) {
+        const now = new Date();
+        if (!backdateDate) setBackdateDate(getLocalDateInput(now));
+        if (!backdateTime) setBackdateTime(getLocalTimeInput(now));
+      }
+      return next;
+    });
+  };
+
   const handleCheckout = () => {
     if (!canCheckout) return;
     const now = new Date();
+    let effectiveDate = now;
+    let isBackdated = false;
+
+    if (useBackdate) {
+      const parsed = buildEffectiveDate(backdateDate, backdateTime, now);
+      if (!parsed) {
+        setBackdateError('Tanggal atau jam transaksi manual tidak valid.');
+        return;
+      }
+      // Prevent accidental future dates (allow 1 minute tolerance for current minute)
+      if (parsed.getTime() > now.getTime() + 60_000) {
+        setBackdateError('Tanggal & jam transaksi tidak boleh melewati waktu saat ini.');
+        return;
+      }
+      effectiveDate = parsed;
+      isBackdated = true;
+    }
+
+    setBackdateError(null);
     const finalCustomerName = customerName.trim() || 'Umum';
     const isQris = paymentMethod === 'qris';
 
     const transaction: Transaction = {
       id: generateId('trx'),
-      receiptNo: generateReceiptNo(now),
+      receiptNo: generateReceiptNo(effectiveDate),
       customerName: finalCustomerName,
       note: orderNote.trim(),
       paymentMethod,
@@ -188,7 +304,8 @@ export function PosView({
       total: totalAmount,
       paid: isQris ? totalAmount : paidAmount,
       change: isQris ? 0 : paidAmount - totalAmount,
-      createdAt: now.toISOString(),
+      createdAt: effectiveDate.toISOString(),
+      ...(isBackdated ? { isBackdated: true, recordedAt: now.toISOString() } : {}),
     };
     onCompleteTransaction(transaction);
     setMobileCartOpen(false);
@@ -364,6 +481,126 @@ export function PosView({
               )}
             </div>
           </div>
+
+          {/* Input Tanggal Manual / Backdate (Khusus Owner) */}
+          {isOwner && (
+            <div
+              className={`mt-3 rounded-xl border p-3 transition-colors ${
+                useBackdate
+                  ? 'border-[#FCD34D] bg-[#FFFBEB]'
+                  : 'border-[#E5E7EB] bg-[#F9FAFB]'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <CalendarClock
+                    className={`h-4 w-4 shrink-0 ${
+                      useBackdate ? 'text-[#B45309]' : 'text-[#6B7280]'
+                    }`}
+                  />
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <label
+                        htmlFor="owner-backdate-toggle"
+                        className="cursor-pointer text-xs font-semibold text-[#111827]"
+                      >
+                        Input Tanggal Manual
+                      </label>
+                      {useBackdate ? (
+                        <span className="inline-flex items-center rounded border border-[#F59E0B]/40 bg-[#FEF3C7] px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-[#92400E] uppercase">
+                          Backdate
+                        </span>
+                      ) : (
+                        <span className="text-[10px] font-medium text-[#6B7280]">
+                          Khusus Owner
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  id="owner-backdate-toggle"
+                  type="button"
+                  role="switch"
+                  aria-checked={useBackdate}
+                  onClick={handleToggleBackdate}
+                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] ${
+                    useBackdate ? 'bg-[#D97706]' : 'bg-[#D1D5DB]'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                      useBackdate ? 'translate-x-6' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {useBackdate && (
+                <div className="mt-3 space-y-2.5 border-t border-[#FDE68A] pt-3">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor="backdate-date-input"
+                        className="mb-1 block text-[11px] font-semibold text-[#78350F]"
+                      >
+                        Tanggal Transaksi
+                      </label>
+                      <input
+                        id="backdate-date-input"
+                        type="date"
+                        value={backdateDate}
+                        max={todayStr}
+                        onChange={(e) => {
+                          setBackdateDate(e.target.value);
+                          if (backdateError) setBackdateError(null);
+                        }}
+                        className="min-h-[40px] w-full rounded-lg border border-[#F59E0B]/60 bg-white px-2.5 font-mono text-xs font-semibold text-[#111827] focus:border-[#D97706] focus:ring-2 focus:ring-[#D97706]/20 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="backdate-time-input"
+                        className="mb-1 block text-[11px] font-semibold text-[#78350F]"
+                      >
+                        Jam (Opsional)
+                      </label>
+                      <input
+                        id="backdate-time-input"
+                        type="time"
+                        value={backdateTime}
+                        onChange={(e) => {
+                          setBackdateTime(e.target.value);
+                          if (backdateError) setBackdateError(null);
+                        }}
+                        className="min-h-[40px] w-full rounded-lg border border-[#F59E0B]/60 bg-white px-2.5 font-mono text-xs font-semibold text-[#111827] focus:border-[#D97706] focus:ring-2 focus:ring-[#D97706]/20 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  {previewEffectiveDate && !backdateError && (
+                    <p className="text-[11px] font-medium text-[#92400E]">
+                      Dicatat sebagai:{' '}
+                      <span className="font-mono font-bold">
+                        {formatDateTime(previewEffectiveDate.toISOString())}
+                      </span>
+                    </p>
+                  )}
+
+                  {backdateError && (
+                    <p
+                      role="alert"
+                      className="flex items-center gap-1.5 text-[11px] font-semibold text-[#B91C1C]"
+                    >
+                      <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                      <span>{backdateError}</span>
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Metode Pembayaran */}
           <div className="mt-4">
@@ -562,15 +799,33 @@ export function PosView({
       </div>
 
       {/* Sticky Checkout Button */}
-      <div className="border-t border-[#E5E7EB] bg-white p-4">
+      <div className="space-y-2 border-t border-[#E5E7EB] bg-white p-4">
+        {useBackdate && previewEffectiveDate && (
+          <div className="flex items-center justify-center gap-1.5 rounded-lg border border-[#FCD34D] bg-[#FFFBEB] px-3 py-1.5 text-[11px] font-semibold text-[#92400E]">
+            <CalendarClock className="h-3.5 w-3.5 shrink-0 text-[#D97706]" />
+            <span>
+              Mode Backdate: {formatDateTime(previewEffectiveDate.toISOString())}
+            </span>
+          </div>
+        )}
         <button
           type="button"
           onClick={handleCheckout}
           disabled={!canCheckout}
-          className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-xl bg-[#0F766E] px-5 text-sm font-bold text-white transition-colors hover:bg-[#115E59] active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-[#E5E7EB] disabled:text-[#9CA3AF]"
+          className={`flex min-h-[50px] w-full items-center justify-center gap-2 rounded-xl px-5 text-sm font-bold text-white transition-colors active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-[#E5E7EB] disabled:text-[#9CA3AF] ${
+            useBackdate
+              ? 'bg-[#B45309] hover:bg-[#92400E]'
+              : 'bg-[#0F766E] hover:bg-[#115E59]'
+          }`}
         >
           <span>
-            {paymentMethod === 'qris' ? 'Konfirmasi & Proses QRIS' : 'Proses Transaksi'}
+            {paymentMethod === 'qris'
+              ? useBackdate
+                ? 'Proses QRIS (Backdate)'
+                : 'Konfirmasi & Proses QRIS'
+              : useBackdate
+                ? 'Proses Transaksi (Backdate)'
+                : 'Proses Transaksi'}
           </span>
           <ArrowRight className="h-4 w-4" />
         </button>
@@ -802,10 +1057,15 @@ export function PosView({
         cancelLabel="Batal"
         destructive
         onConfirm={() => {
+          const freshNow = new Date();
           onClearCart();
           setCustomerName('');
           setOrderNote('');
           setPaidRaw('');
+          setBackdateEnabled(false);
+          setBackdateDate(getLocalDateInput(freshNow));
+          setBackdateTime(getLocalTimeInput(freshNow));
+          setBackdateError(null);
           setLocalCalcReset((n) => n + 1);
           setConfirmClearOpen(false);
         }}

@@ -373,6 +373,9 @@ export function ReceiptModal({
                 <span className="shrink-0 text-[#4B5563]">Waktu</span>
                 <span className="text-right tabular-nums">
                   {formatDateTime(transaction.createdAt)}
+                  {transaction.isBackdated && (
+                    <span className="ml-1 font-bold text-[#92400E]">(Backdate)</span>
+                  )}
                 </span>
               </div>
               <div className="flex justify-between gap-2">

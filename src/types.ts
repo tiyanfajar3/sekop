@@ -82,6 +82,8 @@ export interface Transaction {
   paid: number;
   change: number;
   createdAt: string;
+  isBackdated?: boolean;
+  recordedAt?: string | null;
 }
 
 export type DateRangeFilter =
