@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Printer,
   X,
@@ -65,6 +66,194 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+interface ReceiptPaperProps {
+  transaction: Transaction;
+  paperSize: ThermalPaperSize;
+  totalItems: number;
+  isPrintArea?: boolean;
+}
+
+function ReceiptPaper({
+  transaction,
+  paperSize,
+  totalItems,
+  isPrintArea = false,
+}: ReceiptPaperProps) {
+  const isCompact = paperSize === '58mm';
+
+  return (
+    <div
+      className={
+        isPrintArea
+          ? `receipt-paper-inner w-full bg-white font-mono text-black ${
+              isCompact ? 'text-[9.5px] leading-[1.35]' : 'text-[11px] leading-[1.4]'
+            }`
+          : `mx-auto w-full rounded-xl border border-[#E5E7EB] bg-white font-mono text-[#111827] shadow-sm transition-all ${
+              isCompact ? 'max-w-[248px] p-4 text-[10.5px]' : 'max-w-[320px] p-5 text-[11.5px]'
+            }`
+      }
+    >
+      {/* Brand header */}
+      <div className="flex flex-col items-center text-center">
+        <SekopLogo className={isCompact ? 'h-10 w-10' : 'h-12 w-12'} />
+        <div
+          className={`mt-2 font-display font-bold tracking-tight ${
+            isPrintArea ? 'text-black' : 'text-[#111827]'
+          } ${isCompact ? 'text-base' : 'text-lg'}`}
+        >
+          SEKOP PURWAKARTA
+        </div>
+        <div className={`mt-0.5 text-[10px] ${isPrintArea ? 'text-black' : 'text-[#4B5563]'}`}>
+          Seduhan Tenang di Sela Hari
+        </div>
+      </div>
+
+      <div
+        className={`receipt-dashed my-2.5 border-t border-dashed ${
+          isPrintArea ? 'border-black' : 'border-[#9CA3AF]'
+        }`}
+      />
+
+      {/* Meta info */}
+      <div className="space-y-1 text-[10.5px]">
+        <div className="flex justify-between gap-2">
+          <span className={`shrink-0 ${isPrintArea ? 'text-black' : 'text-[#4B5563]'}`}>
+            No. Trx
+          </span>
+          <span className="truncate font-bold tabular-nums">{transaction.receiptNo}</span>
+        </div>
+        <div className="flex justify-between gap-2">
+          <span className={`shrink-0 ${isPrintArea ? 'text-black' : 'text-[#4B5563]'}`}>
+            Waktu
+          </span>
+          <span className="text-right tabular-nums">
+            {formatDateTime(transaction.createdAt)}
+            {transaction.isBackdated && (
+              <span className={`ml-1 font-bold ${isPrintArea ? 'text-black' : 'text-[#92400E]'}`}>
+                (Backdate)
+              </span>
+            )}
+          </span>
+        </div>
+        <div className="flex justify-between gap-2">
+          <span className={`shrink-0 ${isPrintArea ? 'text-black' : 'text-[#4B5563]'}`}>a.n.</span>
+          <span className="max-w-[155px] truncate text-right font-bold">
+            {transaction.customerName || 'Umum'}
+          </span>
+        </div>
+        <div className="flex justify-between gap-2">
+          <span className={`shrink-0 ${isPrintArea ? 'text-black' : 'text-[#4B5563]'}`}>
+            Metode
+          </span>
+          <span className="font-bold">
+            {transaction.paymentMethod === 'qris' ? 'QRIS' : 'Cash (Tunai)'}
+          </span>
+        </div>
+        <div className="flex justify-between gap-2">
+          <span className={`shrink-0 ${isPrintArea ? 'text-black' : 'text-[#4B5563]'}`}>Item</span>
+          <span className="tabular-nums">{totalItems} pcs</span>
+        </div>
+        {transaction.note && transaction.note.trim() && (
+          <div className="flex items-start justify-between gap-2 pt-0.5">
+            <span className={`shrink-0 ${isPrintArea ? 'text-black' : 'text-[#4B5563]'}`}>
+              Catatan
+            </span>
+            <span className="max-w-[165px] break-words text-right">
+              {transaction.note.trim()}
+            </span>
+          </div>
+        )}
+      </div>
+
+      <div
+        className={`receipt-dashed my-2.5 border-t border-dashed ${
+          isPrintArea ? 'border-black' : 'border-[#9CA3AF]'
+        }`}
+      />
+
+      {/* Line items */}
+      <div className="space-y-1.5">
+        {transaction.items.map((item) => (
+          <div key={`${item.menuId}-${item.name}`}>
+            <div className="font-bold">{item.name}</div>
+            <div
+              className={`mt-0.5 flex items-center justify-between gap-2 text-[10px] ${
+                isPrintArea ? 'text-black' : 'text-[#374151]'
+              }`}
+            >
+              <span className="tabular-nums">
+                {item.qty} × {formatRupiah(item.price)}
+              </span>
+              <span className="shrink-0 font-bold tabular-nums">
+                {formatRupiah(item.subtotal)}
+              </span>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div
+        className={`receipt-dashed my-2.5 border-t border-dashed ${
+          isPrintArea ? 'border-black' : 'border-[#9CA3AF]'
+        }`}
+      />
+
+      {/* Totals */}
+      <div className="space-y-1">
+        <div className="flex justify-between gap-2 font-bold">
+          <span>TOTAL</span>
+          <span className={`${isCompact ? 'text-xs' : 'text-sm'} tabular-nums`}>
+            {formatRupiah(transaction.total)}
+          </span>
+        </div>
+        {transaction.paymentMethod === 'qris' ? (
+          <div className={`flex justify-between gap-2 font-bold ${isPrintArea ? 'text-black' : 'text-[#0F766E]'}`}>
+            <span>QRIS</span>
+            <span>Lunas</span>
+          </div>
+        ) : (
+          <>
+            <div
+              className={`flex justify-between gap-2 ${
+                isPrintArea ? 'text-black' : 'text-[#374151]'
+              }`}
+            >
+              <span>Bayar (Cash)</span>
+              <span className="tabular-nums">{formatRupiah(transaction.paid)}</span>
+            </div>
+            <div
+              className={`flex justify-between gap-2 font-bold ${
+                isPrintArea ? 'text-black' : 'text-[#0F766E]'
+              }`}
+            >
+              <span>Kembalian</span>
+              <span className="tabular-nums">{formatRupiah(transaction.change)}</span>
+            </div>
+          </>
+        )}
+      </div>
+
+      <div
+        className={`receipt-dashed my-2.5 border-t border-dashed ${
+          isPrintArea ? 'border-black' : 'border-[#9CA3AF]'
+        }`}
+      />
+
+      <div
+        className={`text-center text-[10px] leading-relaxed ${
+          isPrintArea ? 'text-black' : 'text-[#4B5563]'
+        }`}
+      >
+        Terima kasih telah berkunjung ke
+        <br />
+        <strong>Sekop Purwakarta</strong>
+        <br />
+        Simpan struk sebagai bukti pembayaran.
+      </div>
+    </div>
+  );
 }
 
 export function ReceiptModal({
@@ -216,7 +405,7 @@ export function ReceiptModal({
         setShowPwaFallback(true);
       }
       cleanupTimerRef.current = null;
-    }, 1200);
+    }, 3000);
   };
 
   const handleCopyText = async () => {
@@ -271,18 +460,18 @@ export function ReceiptModal({
   };
 
   const totalItems = transaction.items.reduce((acc, item) => acc + item.qty, 0);
-  const isCompact = paperSize === '58mm';
   const currentUrl = typeof window !== 'undefined' ? window.location.href : '/';
 
   return (
-    <div
-      id="sekop-receipt-modal-root"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="receipt-modal-title"
-      onClick={handlePrimaryClose}
-    >
+    <>
+      <div
+        id="sekop-receipt-modal-root"
+        className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 print:hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="receipt-modal-title"
+        onClick={handlePrimaryClose}
+      >
       <div
         id="sekop-receipt-modal-panel"
         className="flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-2xl"
@@ -338,130 +527,11 @@ export function ReceiptModal({
           id="sekop-receipt-scroll-wrap"
           className="pos-scroll overflow-y-auto bg-[#F6F7F8] p-5"
         >
-          <div
-            id="sekop-print-receipt"
-            className={`mx-auto w-full rounded-xl border border-[#E5E7EB] bg-white font-mono text-[#111827] shadow-sm transition-all ${
-              isCompact ? 'max-w-[248px] p-4 text-[10.5px]' : 'max-w-[320px] p-5 text-[11.5px]'
-            }`}
-          >
-            {/* Brand header */}
-            <div className="flex flex-col items-center text-center">
-              <SekopLogo className={isCompact ? 'h-10 w-10' : 'h-12 w-12'} />
-              <div
-                className={`mt-2 font-display font-bold tracking-tight text-[#111827] ${
-                  isCompact ? 'text-base' : 'text-lg'
-                }`}
-              >
-                SEKOP PURWAKARTA
-              </div>
-              <div className="mt-0.5 text-[10px] text-[#4B5563]">
-                Seduhan Tenang di Sela Hari
-              </div>
-            </div>
-
-            <div className="receipt-dashed my-3 border-t border-dashed border-[#9CA3AF]" />
-
-            {/* Meta info */}
-            <div className="space-y-1 text-[10.5px]">
-              <div className="flex justify-between gap-2">
-                <span className="shrink-0 text-[#4B5563]">No. Trx</span>
-                <span className="truncate font-bold text-[#111827] tabular-nums">
-                  {transaction.receiptNo}
-                </span>
-              </div>
-              <div className="flex justify-between gap-2">
-                <span className="shrink-0 text-[#4B5563]">Waktu</span>
-                <span className="text-right tabular-nums">
-                  {formatDateTime(transaction.createdAt)}
-                  {transaction.isBackdated && (
-                    <span className="ml-1 font-bold text-[#92400E]">(Backdate)</span>
-                  )}
-                </span>
-              </div>
-              <div className="flex justify-between gap-2">
-                <span className="shrink-0 text-[#4B5563]">a.n.</span>
-                <span className="max-w-[155px] truncate text-right font-bold text-[#111827]">
-                  {transaction.customerName || 'Umum'}
-                </span>
-              </div>
-              <div className="flex justify-between gap-2">
-                <span className="shrink-0 text-[#4B5563]">Metode</span>
-                <span className="font-bold text-[#111827]">
-                  {transaction.paymentMethod === 'qris' ? 'QRIS' : 'Cash (Tunai)'}
-                </span>
-              </div>
-              <div className="flex justify-between gap-2">
-                <span className="shrink-0 text-[#4B5563]">Item</span>
-                <span className="tabular-nums">{totalItems} pcs</span>
-              </div>
-              {transaction.note && transaction.note.trim() && (
-                <div className="flex items-start justify-between gap-2 pt-0.5">
-                  <span className="shrink-0 text-[#4B5563]">Catatan</span>
-                  <span className="max-w-[165px] break-words text-right text-[#111827]">
-                    {transaction.note.trim()}
-                  </span>
-                </div>
-              )}
-            </div>
-
-            <div className="receipt-dashed my-3 border-t border-dashed border-[#9CA3AF]" />
-
-            {/* Line items */}
-            <div className="space-y-2">
-              {transaction.items.map((item) => (
-                <div key={`${item.menuId}-${item.name}`}>
-                  <div className="font-bold text-[#111827]">{item.name}</div>
-                  <div className="mt-0.5 flex items-center justify-between gap-2 text-[10px] text-[#374151]">
-                    <span className="tabular-nums">
-                      {item.qty} × {formatRupiah(item.price)}
-                    </span>
-                    <span className="shrink-0 font-bold text-[#111827] tabular-nums">
-                      {formatRupiah(item.subtotal)}
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <div className="receipt-dashed my-3 border-t border-dashed border-[#9CA3AF]" />
-
-            {/* Totals */}
-            <div className="space-y-1.5">
-              <div className="flex justify-between gap-2 font-bold text-[#111827]">
-                <span>TOTAL</span>
-                <span className={`${isCompact ? 'text-xs' : 'text-sm'} tabular-nums`}>
-                  {formatRupiah(transaction.total)}
-                </span>
-              </div>
-              {transaction.paymentMethod === 'qris' ? (
-                <div className="flex justify-between gap-2 font-bold text-[#0F766E]">
-                  <span>QRIS</span>
-                  <span>Lunas</span>
-                </div>
-              ) : (
-                <>
-                  <div className="flex justify-between gap-2 text-[#374151]">
-                    <span>Bayar (Cash)</span>
-                    <span className="tabular-nums">{formatRupiah(transaction.paid)}</span>
-                  </div>
-                  <div className="flex justify-between gap-2 font-bold text-[#0F766E]">
-                    <span>Kembalian</span>
-                    <span className="tabular-nums">{formatRupiah(transaction.change)}</span>
-                  </div>
-                </>
-              )}
-            </div>
-
-            <div className="receipt-dashed my-3 border-t border-dashed border-[#9CA3AF]" />
-
-            <div className="text-center text-[10px] leading-relaxed text-[#4B5563]">
-              Terima kasih telah berkunjung ke
-              <br />
-              <strong className="text-[#111827]">Sekop Purwakarta</strong>
-              <br />
-              Simpan struk sebagai bukti pembayaran.
-            </div>
-          </div>
+          <ReceiptPaper
+            transaction={transaction}
+            paperSize={paperSize}
+            totalItems={totalItems}
+          />
         </div>
 
         {/* Footer actions */}
@@ -559,6 +629,25 @@ export function ReceiptModal({
           </div>
         </div>
       </div>
-    </div>
+      </div>
+
+      {/* Dedicated thermal receipt print container mounted directly in document.body */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="receipt-print-area"
+            data-paper-size={paperSize}
+            aria-hidden="true"
+          >
+            <ReceiptPaper
+              transaction={transaction}
+              paperSize={paperSize}
+              totalItems={totalItems}
+              isPrintArea
+            />
+          </div>,
+          document.body
+        )}
+    </>
   );
 }

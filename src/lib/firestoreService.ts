@@ -415,6 +415,27 @@ export async function createTransactionDoc(trx: Transaction): Promise<void> {
   }
 }
 
+export async function updateTransactionDoc(trx: Transaction): Promise<void> {
+  const path = `${COLLECTIONS.TRANSACTIONS}/${trx.id}`;
+  try {
+    await updateDoc(doc(db, COLLECTIONS.TRANSACTIONS, trx.id), {
+      customerName: trx.customerName,
+      note: trx.note ?? '',
+      paymentMethod: trx.paymentMethod,
+      items: trx.items,
+      total: trx.total,
+      paid: trx.paid,
+      change: trx.change,
+      createdAt: trx.createdAt,
+      isBackdated: Boolean(trx.isBackdated),
+      recordedAt: trx.recordedAt ?? null,
+    });
+  } catch (error) {
+    logAndExtract(error, OperationType.UPDATE, path);
+    throw error;
+  }
+}
+
 export async function deleteTransactionDoc(trxId: string): Promise<void> {
   const path = `${COLLECTIONS.TRANSACTIONS}/${trxId}`;
   try {

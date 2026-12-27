@@ -7,6 +7,7 @@ import {
 } from 'firebase/auth';
 import {
   Store,
+  ClipboardList,
   UtensilsCrossed,
   Wallet,
   BarChart3,
@@ -90,6 +91,7 @@ import {
   subscribeWalletMutations,
   subscribeWallets,
   updateMenuAvailabilityDoc,
+  updateTransactionDoc,
   updateWalletMutationDoc,
   upsertAttendanceDoc,
   upsertCategoryDoc,
@@ -105,6 +107,7 @@ import { generateId, generateReceiptNo } from './utils/format';
 import { SekopLogo } from './components/SekopLogo';
 import { IntroGate } from './components/IntroGate';
 import { PosView } from './components/PosView';
+import { OrdersView } from './components/OrdersView';
 import { MenuManagerView } from './components/MenuManagerView';
 import { WalletView } from './components/WalletView';
 import { ReportView } from './components/ReportView';
@@ -251,8 +254,10 @@ export default function App() {
           setUserProfile(result.profile);
           setProfileMissing(false);
           setProfileError(null);
-          if (result.profile.role !== 'owner' || !result.profile.isActive) {
+          if (!result.profile.isActive) {
             setActiveTab('kasir');
+          } else if (result.profile.role !== 'owner') {
+            setActiveTab((curr) => (curr === 'kasir' || curr === 'pesanan' ? curr : 'kasir'));
           }
         }
         if (!fromCache && navigator.onLine) {
@@ -601,9 +606,25 @@ export default function App() {
     setResetSignal((n) => n + 1);
   };
 
+  const handleUpdateTransaction = (updated: Transaction) => {
+    if (!ensureOwnerWritable()) return;
+    setTransactions((prev) => {
+      const next = prev.map((t) => (t.id === updated.id ? updated : t));
+      saveTransactions(next);
+      return next;
+    });
+    void updateTransactionDoc(updated)
+      .then(() => showToast('Perubahan pesanan disimpan & laporan diperbarui'))
+      .catch((error) => showToast(formatFirebaseErrorMessage(error)));
+  };
+
   const handleDeleteTransaction = (id: string) => {
     if (!ensureOwnerWritable()) return;
-    setTransactions((prev) => prev.filter((t) => t.id !== id));
+    setTransactions((prev) => {
+      const next = prev.filter((t) => t.id !== id);
+      saveTransactions(next);
+      return next;
+    });
     void deleteTransactionDoc(id)
       .then(() => showToast('Transaksi dihapus dari Firestore'))
       .catch((error) => showToast(formatFirebaseErrorMessage(error)));
@@ -967,12 +988,16 @@ export default function App() {
   const navItems: { id: AppTab; label: string }[] = isOwnerRole
     ? [
         { id: 'kasir', label: 'Kasir' },
+        { id: 'pesanan', label: 'Pesanan' },
         { id: 'menu', label: 'Kelola Menu' },
         { id: 'dompet', label: 'Dompet' },
         { id: 'laporan', label: 'Laporan' },
         { id: 'karyawan', label: 'Karyawan' },
       ]
-    : [{ id: 'kasir', label: 'Kasir' }];
+    : [
+        { id: 'kasir', label: 'Kasir' },
+        { id: 'pesanan', label: 'Pesanan' },
+      ];
 
   const syncErrorEntries = Object.entries(syncErrors);
   const permissionDeniedCollections = syncErrorEntries
@@ -1055,7 +1080,7 @@ export default function App() {
           </button>
 
           {/* Zone 2: Primary navigation tabs (desktop) */}
-          <nav className="hidden items-center gap-7 md:flex" aria-label="Navigasi utama">
+          <nav className="hidden items-center gap-5 md:flex lg:gap-7" aria-label="Navigasi utama">
             {navItems.map((item) => {
               const isActive = activeTab === item.id;
               return (
@@ -1168,6 +1193,18 @@ export default function App() {
           />
         )}
 
+        {activeTab === 'pesanan' && (
+          <OrdersView
+            transactions={transactions}
+            userProfile={userProfile}
+            onReprintTransaction={(trx) =>
+              setActiveReceipt({ transaction: trx, mode: 'reprint' })
+            }
+            onUpdateTransaction={handleUpdateTransaction}
+            onDeleteTransaction={handleDeleteTransaction}
+          />
+        )}
+
         {activeTab === 'menu' && (
           <MenuManagerView
             menuItems={menuItems}
@@ -1230,70 +1267,87 @@ export default function App() {
         )}
       </main>
 
-      {/* Mobile Bottom Navigation Bar (only needed for Owner who has multiple tabs) */}
-      {isOwnerRole && (
-        <nav
-          className="fixed right-0 bottom-0 left-0 z-40 border-t border-[#E5E7EB] bg-white/95 backdrop-blur-sm md:hidden print:hidden"
-          aria-label="Navigasi seluler"
+      {/* Mobile Bottom Navigation Bar */}
+      <nav
+        className="fixed right-0 bottom-0 left-0 z-40 border-t border-[#E5E7EB] bg-white/95 backdrop-blur-sm md:hidden print:hidden"
+        aria-label="Navigasi seluler"
+      >
+        <div
+          className={`grid h-16 items-center ${
+            isOwnerRole ? 'grid-cols-6' : 'grid-cols-2'
+          }`}
         >
-          <div className="grid h-16 grid-cols-5 items-center">
-            <button
-              type="button"
-              onClick={() => setActiveTab('kasir')}
-              className={`flex h-full flex-col items-center justify-center gap-1 transition-colors ${
-                activeTab === 'kasir' ? 'text-[#0F766E]' : 'text-[#6B7280]'
-              }`}
-            >
-              <Store className="h-5 w-5" />
-              <span className="text-[10px] font-semibold">Kasir</span>
-            </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('kasir')}
+            className={`flex h-full flex-col items-center justify-center gap-1 transition-colors ${
+              activeTab === 'kasir' ? 'text-[#0F766E]' : 'text-[#6B7280]'
+            }`}
+          >
+            <Store className="h-5 w-5" />
+            <span className="text-[10px] font-semibold">Kasir</span>
+          </button>
 
-            <button
-              type="button"
-              onClick={() => setActiveTab('menu')}
-              className={`flex h-full flex-col items-center justify-center gap-1 transition-colors ${
-                activeTab === 'menu' ? 'text-[#0F766E]' : 'text-[#6B7280]'
-              }`}
-            >
-              <UtensilsCrossed className="h-5 w-5" />
-              <span className="text-[10px] font-semibold">Menu</span>
-            </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('pesanan')}
+            className={`flex h-full flex-col items-center justify-center gap-1 transition-colors ${
+              activeTab === 'pesanan' ? 'text-[#0F766E]' : 'text-[#6B7280]'
+            }`}
+          >
+            <ClipboardList className="h-5 w-5" />
+            <span className="text-[10px] font-semibold">Pesanan</span>
+          </button>
 
-            <button
-              type="button"
-              onClick={() => setActiveTab('dompet')}
-              className={`flex h-full flex-col items-center justify-center gap-1 transition-colors ${
-                activeTab === 'dompet' ? 'text-[#0F766E]' : 'text-[#6B7280]'
-              }`}
-            >
-              <Wallet className="h-5 w-5" />
-              <span className="text-[10px] font-semibold">Dompet</span>
-            </button>
+          {isOwnerRole && (
+            <>
+              <button
+                type="button"
+                onClick={() => setActiveTab('menu')}
+                className={`flex h-full flex-col items-center justify-center gap-1 transition-colors ${
+                  activeTab === 'menu' ? 'text-[#0F766E]' : 'text-[#6B7280]'
+                }`}
+              >
+                <UtensilsCrossed className="h-5 w-5" />
+                <span className="text-[10px] font-semibold">Menu</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setActiveTab('laporan')}
-              className={`flex h-full flex-col items-center justify-center gap-1 transition-colors ${
-                activeTab === 'laporan' ? 'text-[#0F766E]' : 'text-[#6B7280]'
-              }`}
-            >
-              <BarChart3 className="h-5 w-5" />
-              <span className="text-[10px] font-semibold">Laporan</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('dompet')}
+                className={`flex h-full flex-col items-center justify-center gap-1 transition-colors ${
+                  activeTab === 'dompet' ? 'text-[#0F766E]' : 'text-[#6B7280]'
+                }`}
+              >
+                <Wallet className="h-5 w-5" />
+                <span className="text-[10px] font-semibold">Dompet</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setActiveTab('karyawan')}
-              className={`flex h-full flex-col items-center justify-center gap-1 transition-colors ${
-                activeTab === 'karyawan' ? 'text-[#0F766E]' : 'text-[#6B7280]'
-              }`}
-            >
-              <Users className="h-5 w-5" />
-              <span className="text-[10px] font-semibold">Karyawan</span>
-            </button>
-          </div>
-        </nav>
-      )}
+              <button
+                type="button"
+                onClick={() => setActiveTab('laporan')}
+                className={`flex h-full flex-col items-center justify-center gap-1 transition-colors ${
+                  activeTab === 'laporan' ? 'text-[#0F766E]' : 'text-[#6B7280]'
+                }`}
+              >
+                <BarChart3 className="h-5 w-5" />
+                <span className="text-[10px] font-semibold">Laporan</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('karyawan')}
+                className={`flex h-full flex-col items-center justify-center gap-1 transition-colors ${
+                  activeTab === 'karyawan' ? 'text-[#0F766E]' : 'text-[#6B7280]'
+                }`}
+              >
+                <Users className="h-5 w-5" />
+                <span className="text-[10px] font-semibold">Karyawan</span>
+              </button>
+            </>
+          )}
+        </div>
+      </nav>
 
       {/* Receipt Print Modal */}
       <ReceiptModal

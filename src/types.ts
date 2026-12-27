@@ -1,4 +1,4 @@
-export type AppTab = 'kasir' | 'menu' | 'dompet' | 'laporan' | 'karyawan';
+export type AppTab = 'kasir' | 'pesanan' | 'menu' | 'dompet' | 'laporan' | 'karyawan';
 
 export type PaymentMethod = 'cash' | 'qris';
 
