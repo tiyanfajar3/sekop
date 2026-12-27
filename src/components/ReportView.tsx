@@ -6,12 +6,21 @@ import {
   Banknote,
   Calendar,
   RotateCcw,
+  Search,
+  X,
 } from 'lucide-react';
 import { DateRangeFilter, Transaction, UserProfile } from '../types';
-import { formatDateOnly, formatDateTime, formatRupiah, isSameDay } from '../utils/format';
+import {
+  formatDateOnly,
+  formatDateTime,
+  formatPlainNumber,
+  formatRupiah,
+  isSameDay,
+} from '../utils/format';
 import { ConfirmDialog } from './ConfirmDialog';
 import { OwnerAccessDenied } from './OwnerAccessDenied';
 import { SekopLogo } from './SekopLogo';
+import { TablePagination } from './TablePagination';
 
 interface ReportViewProps {
   transactions: Transaction[];
@@ -58,6 +67,9 @@ export function ReportView({
   const [endDate, setEndDate] = useState<string>('');
   const [deleteTarget, setDeleteTarget] = useState<Transaction | null>(null);
   const [printedAt, setPrintedAt] = useState<string>(() => new Date().toISOString());
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<number>(10);
 
   useEffect(() => {
     const cleanup = () => {
@@ -260,6 +272,53 @@ export function ReportView({
   const qrisSharePct = filteredRevenue > 0 ? 100 - cashSharePct : 0;
   const maxTopQty = topMenus[0]?.qty ?? 1;
   const bestSeller = topMenus[0] ?? null;
+
+  // Real-time search inside the active period (keeps KPI summary & A4 print untouched)
+  const searchedTransactions = useMemo(() => {
+    const rawQuery = searchQuery.trim().toLowerCase();
+    if (!rawQuery) return filteredTransactions;
+    const digitsQuery = rawQuery.replace(/[^\d]/g, '');
+
+    return filteredTransactions.filter((trx) => {
+      const paymentLabel =
+        trx.paymentMethod === 'qris' ? 'qris lunas' : 'cash tunai';
+      const itemNames = trx.items.map((item) => item.name).join(' ');
+      const totalRaw = String(trx.total);
+      const totalPlain = formatPlainNumber(trx.total);
+      const totalRupiah = formatRupiah(trx.total);
+      const dateStr = formatDateTime(trx.createdAt);
+
+      const haystack = [
+        trx.receiptNo,
+        trx.customerName || 'umum',
+        trx.note || '',
+        paymentLabel,
+        itemNames,
+        dateStr,
+        totalRaw,
+        totalPlain,
+        totalRupiah,
+      ]
+        .join(' ')
+        .toLowerCase();
+
+      if (haystack.includes(rawQuery)) return true;
+      if (digitsQuery.length > 0 && totalRaw.includes(digitsQuery)) return true;
+      return false;
+    });
+  }, [filteredTransactions, searchQuery]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [dateFilter, selectedMonth, startDate, endDate, searchQuery, pageSize]);
+
+  const totalPages = Math.max(1, Math.ceil(searchedTransactions.length / pageSize));
+  const safePage = Math.min(Math.max(1, currentPage), totalPages);
+
+  const paginatedTransactions = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return searchedTransactions.slice(start, start + pageSize);
+  }, [searchedTransactions, safePage, pageSize]);
 
   if (!userProfile || userProfile.role !== 'owner' || !userProfile.isActive) {
     return <OwnerAccessDenied featureName="Laporan Penjualan" userProfile={userProfile} />;
@@ -551,8 +610,45 @@ export function ReportView({
           </div>
         </div>
 
+        {/* Transaction History Header & Search Toolbar */}
+        <div className="mt-5 flex flex-col gap-3 rounded-xl border border-[#E5E7EB] bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h3 className="text-sm font-semibold text-[#111827]">Riwayat Transaksi</h3>
+            <p className="text-xs text-[#6B7280] tabular-nums">
+              {searchQuery.trim()
+                ? `${searchedTransactions.length} dari ${filteredTransactions.length} transaksi cocok`
+                : `${filteredTransactions.length} transaksi pada periode ini`}
+            </p>
+          </div>
+          <div className="relative w-full sm:max-w-sm">
+            <Search
+              className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#6B7280]"
+              aria-hidden="true"
+            />
+            <input
+              id="report-transaction-search"
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Cari no. struk, nama, menu, catatan, nominal..."
+              aria-label="Cari riwayat transaksi"
+              className="min-h-[40px] w-full rounded-xl border border-[#D1D5DB] bg-white py-2 pr-9 pl-10 text-xs font-medium text-[#111827] placeholder:text-[#9CA3AF] focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none sm:text-sm"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Hapus pencarian transaksi"
+                className="absolute top-1/2 right-2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-[#6B7280] transition-colors hover:bg-[#F3F4F6] hover:text-[#111827]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+
         {/* Desktop Transaction Table */}
-        <div className="mt-4 hidden overflow-hidden rounded-xl border border-[#E5E7EB] bg-white md:block">
+        <div className="mt-3 hidden overflow-hidden rounded-xl border border-[#E5E7EB] bg-white md:block">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead>
@@ -567,14 +663,34 @@ export function ReportView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#F3F4F6]">
-                {filteredTransactions.length === 0 ? (
+                {paginatedTransactions.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="px-5 py-12 text-center text-sm text-[#6B7280]">
-                      Belum ada transaksi pada periode {periodLabel}.
+                      {searchQuery.trim() ? (
+                        <div className="space-y-2">
+                          <p>
+                            Tidak ada transaksi yang cocok dengan pencarian{' '}
+                            <span className="font-semibold text-[#111827]">
+                              &quot;{searchQuery.trim()}&quot;
+                            </span>
+                            .
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setSearchQuery('')}
+                            className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[#D1D5DB] bg-white px-3 text-xs font-semibold text-[#111827] hover:bg-[#F3F4F6]"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                            <span>Hapus Pencarian</span>
+                          </button>
+                        </div>
+                      ) : (
+                        `Belum ada transaksi pada periode ${periodLabel}.`
+                      )}
                     </td>
                   </tr>
                 ) : (
-                  filteredTransactions.map((trx) => (
+                  paginatedTransactions.map((trx) => (
                     <tr key={trx.id} className="align-top transition-colors hover:bg-[#F9FAFB]">
                       <td className="whitespace-nowrap px-4 py-3.5">
                         <div className="font-mono text-xs font-bold text-[#111827] tabular-nums">
@@ -662,13 +778,33 @@ export function ReportView({
         </div>
 
         {/* Mobile Transaction Cards */}
-        <div className="mt-4 space-y-3 md:hidden">
-          {filteredTransactions.length === 0 ? (
+        <div className="mt-3 space-y-3 md:hidden">
+          {paginatedTransactions.length === 0 ? (
             <div className="rounded-xl border border-dashed border-[#D1D5DB] bg-white px-4 py-10 text-center text-sm text-[#6B7280]">
-              Belum ada transaksi pada periode {periodLabel}.
+              {searchQuery.trim() ? (
+                <div className="space-y-2">
+                  <p>
+                    Tidak ada transaksi yang cocok dengan pencarian{' '}
+                    <span className="font-semibold text-[#111827]">
+                      &quot;{searchQuery.trim()}&quot;
+                    </span>
+                    .
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[#D1D5DB] bg-white px-3 text-xs font-semibold text-[#111827] hover:bg-[#F3F4F6]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    <span>Hapus Pencarian</span>
+                  </button>
+                </div>
+              ) : (
+                `Belum ada transaksi pada periode ${periodLabel}.`
+              )}
             </div>
           ) : (
-            filteredTransactions.map((trx) => (
+            paginatedTransactions.map((trx) => (
               <div key={trx.id} className="rounded-xl border border-[#E5E7EB] bg-white p-4">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
@@ -757,6 +893,23 @@ export function ReportView({
               </div>
             ))
           )}
+        </div>
+
+        {/* Pagination Controls */}
+        <div className="mt-3 rounded-xl border border-[#E5E7EB] bg-white p-4">
+          <TablePagination
+            totalItems={searchedTransactions.length}
+            currentPage={safePage}
+            pageSize={pageSize}
+            onPageChange={setCurrentPage}
+            onPageSizeChange={(size) => {
+              setPageSize(size);
+              setCurrentPage(1);
+            }}
+            itemLabel="transaksi"
+            idPrefix="report-transaction"
+            showTopBorder={false}
+          />
         </div>
 
         {/* Delete Transaction Confirmation */}

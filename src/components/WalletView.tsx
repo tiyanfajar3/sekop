@@ -20,6 +20,7 @@ import {
   Download,
   Loader2,
   RotateCcw,
+  Search,
 } from 'lucide-react';
 import {
   UserProfile,
@@ -45,6 +46,7 @@ import {
   formatKilobytes,
   isSafeImageDataUrl,
 } from '../utils/image';
+import { TablePagination } from './TablePagination';
 
 interface WalletViewProps {
   wallets: WalletItem[];
@@ -109,6 +111,10 @@ export function WalletView({
 }: WalletViewProps) {
   // Active wallet filter ('all' or specific walletId)
   const [selectedWalletFilter, setSelectedWalletFilter] = useState<string>('all');
+  // Search & pagination state for mutation table
+  const [mutationSearch, setMutationSearch] = useState<string>('');
+  const [mutationPage, setMutationPage] = useState<number>(1);
+  const [mutationPageSize, setMutationPageSize] = useState<number>(10);
 
   // Add/Edit Wallet modal state
   const [walletModalOpen, setWalletModalOpen] = useState(false);
@@ -265,8 +271,8 @@ export function WalletView({
     };
   }, [wallets, walletTransactions]);
 
-  // Filtered mutations (newest first for display)
-  const displayedTransactions = useMemo(() => {
+  // All mutations for active wallet filter (newest first, untouched by search/pagination)
+  const walletFilteredTransactions = useMemo(() => {
     const filtered =
       selectedWalletFilter === 'all'
         ? walletTransactions
@@ -277,6 +283,62 @@ export function WalletView({
       return b.createdAt.localeCompare(a.createdAt);
     });
   }, [walletTransactions, selectedWalletFilter]);
+
+  // Search-filtered mutations (real-time across wallet, type, category/source, note, amount, date)
+  const displayedTransactions = useMemo(() => {
+    const rawQuery = mutationSearch.trim().toLowerCase();
+    if (!rawQuery) return walletFilteredTransactions;
+    const digitsQuery = rawQuery.replace(/[^\d]/g, '');
+
+    return walletFilteredTransactions.filter((trx) => {
+      const walletName = walletStatsMap.get(trx.walletId)?.wallet?.name ?? '';
+      const typeLabel =
+        trx.type === 'income' ? 'pemasukan masuk income' : 'pengeluaran keluar expense';
+      const catOrSource =
+        trx.type === 'income'
+          ? trx.incomeSource || 'umum'
+          : trx.expenseCategory || 'lainnya';
+      const noteText = trx.note || '';
+      const dateFormatted = trx.date ? formatDateOnly(`${trx.date}T00:00:00`) : '';
+      const amountRaw = String(trx.amount);
+      const amountPlain = formatPlainNumber(trx.amount);
+      const amountRupiah = formatRupiah(trx.amount);
+
+      const haystack = [
+        walletName,
+        typeLabel,
+        catOrSource,
+        noteText,
+        trx.date,
+        dateFormatted,
+        amountRaw,
+        amountPlain,
+        amountRupiah,
+      ]
+        .join(' ')
+        .toLowerCase();
+
+      if (haystack.includes(rawQuery)) return true;
+      if (digitsQuery.length > 0 && amountRaw.includes(digitsQuery)) return true;
+      return false;
+    });
+  }, [walletFilteredTransactions, mutationSearch, walletStatsMap]);
+
+  // Reset pagination to page 1 when wallet filter, search query, or page size changes
+  useEffect(() => {
+    setMutationPage(1);
+  }, [selectedWalletFilter, mutationSearch, mutationPageSize]);
+
+  const totalMutationPages = Math.max(
+    1,
+    Math.ceil(displayedTransactions.length / mutationPageSize)
+  );
+  const safeMutationPage = Math.min(Math.max(1, mutationPage), totalMutationPages);
+
+  const paginatedTransactions = useMemo(() => {
+    const start = (safeMutationPage - 1) * mutationPageSize;
+    return displayedTransactions.slice(start, start + mutationPageSize);
+  }, [displayedTransactions, safeMutationPage, mutationPageSize]);
 
   const activeSummary = useMemo(() => {
     if (selectedWalletFilter === 'all') {
@@ -1177,8 +1239,10 @@ export function WalletView({
               Pilih tab dompet untuk memantau saldo awal, total masuk/keluar, dan saldo berjalan.
             </p>
           </div>
-          <span className="text-xs font-semibold text-[#6B7280]">
-            {displayedTransactions.length} mutasi ditampilkan
+          <span className="text-xs font-semibold text-[#6B7280] tabular-nums">
+            {mutationSearch.trim()
+              ? `${displayedTransactions.length} dari ${walletFilteredTransactions.length} mutasi`
+              : `${walletFilteredTransactions.length} mutasi tercatat`}
           </span>
         </div>
 
@@ -1262,6 +1326,44 @@ export function WalletView({
           </div>
         </div>
 
+        {/* Search Toolbar */}
+        <div className="mt-4 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="relative flex-1 sm:max-w-md">
+            <Search
+              className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#6B7280]"
+              aria-hidden="true"
+            />
+            <input
+              id="wallet-mutation-search"
+              type="text"
+              value={mutationSearch}
+              onChange={(e) => setMutationSearch(e.target.value)}
+              placeholder="Cari dompet, jenis, kategori, catatan, atau nominal..."
+              aria-label="Cari mutasi dompet"
+              className="min-h-[42px] w-full rounded-xl border border-[#D1D5DB] bg-white py-2 pr-9 pl-10 text-xs font-medium text-[#111827] placeholder:text-[#9CA3AF] focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none sm:text-sm"
+            />
+            {mutationSearch && (
+              <button
+                type="button"
+                onClick={() => setMutationSearch('')}
+                aria-label="Hapus pencarian mutasi"
+                className="absolute top-1/2 right-2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-[#6B7280] transition-colors hover:bg-[#F3F4F6] hover:text-[#111827]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+          {mutationSearch.trim() && (
+            <p className="text-xs text-[#6B7280] tabular-nums">
+              Hasil pencarian:{' '}
+              <span className="font-semibold text-[#111827]">
+                {displayedTransactions.length}
+              </span>{' '}
+              mutasi cocok (ringkasan saldo di atas tetap menampilkan seluruh data dompet).
+            </p>
+          )}
+        </div>
+
         {/* Desktop Table */}
         <div className="mt-4 hidden overflow-x-auto md:block">
           <table className="w-full min-w-[780px] border-collapse text-left text-sm">
@@ -1279,17 +1381,37 @@ export function WalletView({
               </tr>
             </thead>
             <tbody className="divide-y divide-[#F3F4F6]">
-              {displayedTransactions.length === 0 ? (
+              {paginatedTransactions.length === 0 ? (
                 <tr>
                   <td
                     colSpan={selectedWalletFilter === 'all' ? 9 : 8}
                     className="py-10 text-center text-sm text-[#6B7280]"
                   >
-                    Belum ada catatan mutasi untuk pilihan dompet ini.
+                    {mutationSearch.trim() ? (
+                      <div className="space-y-2">
+                        <p>
+                          Tidak ada mutasi yang cocok dengan pencarian{' '}
+                          <span className="font-semibold text-[#111827]">
+                            &quot;{mutationSearch.trim()}&quot;
+                          </span>
+                          .
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setMutationSearch('')}
+                          className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[#D1D5DB] bg-white px-3 text-xs font-semibold text-[#111827] hover:bg-[#F3F4F6]"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                          <span>Hapus Pencarian</span>
+                        </button>
+                      </div>
+                    ) : (
+                      'Belum ada catatan mutasi untuk pilihan dompet ini.'
+                    )}
                   </td>
                 </tr>
               ) : (
-                displayedTransactions.map((trx) => {
+                paginatedTransactions.map((trx) => {
                   const walletObj = walletStatsMap.get(trx.walletId)?.wallet;
                   const runningBal = runningBalanceMap.get(trx.id) ?? 0;
                   const isIncome = trx.type === 'income';
@@ -1389,12 +1511,32 @@ export function WalletView({
 
         {/* Mobile Cards */}
         <div className="mt-4 space-y-2.5 md:hidden">
-          {displayedTransactions.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-[#D1D5DB] py-8 text-center text-xs text-[#6B7280]">
-              Belum ada catatan mutasi untuk pilihan dompet ini.
+          {paginatedTransactions.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-[#D1D5DB] px-4 py-8 text-center text-xs text-[#6B7280]">
+              {mutationSearch.trim() ? (
+                <div className="space-y-2">
+                  <p>
+                    Tidak ada mutasi yang cocok dengan pencarian{' '}
+                    <span className="font-semibold text-[#111827]">
+                      &quot;{mutationSearch.trim()}&quot;
+                    </span>
+                    .
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setMutationSearch('')}
+                    className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[#D1D5DB] bg-white px-3 text-xs font-semibold text-[#111827] hover:bg-[#F3F4F6]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    <span>Hapus Pencarian</span>
+                  </button>
+                </div>
+              ) : (
+                'Belum ada catatan mutasi untuk pilihan dompet ini.'
+              )}
             </div>
           ) : (
-            displayedTransactions.map((trx) => {
+            paginatedTransactions.map((trx) => {
               const walletObj = walletStatsMap.get(trx.walletId)?.wallet;
               const runningBal = runningBalanceMap.get(trx.id) ?? 0;
               const isIncome = trx.type === 'income';
@@ -1482,6 +1624,20 @@ export function WalletView({
             })
           )}
         </div>
+
+        {/* Pagination Controls */}
+        <TablePagination
+          totalItems={displayedTransactions.length}
+          currentPage={safeMutationPage}
+          pageSize={mutationPageSize}
+          onPageChange={setMutationPage}
+          onPageSizeChange={(size) => {
+            setMutationPageSize(size);
+            setMutationPage(1);
+          }}
+          itemLabel="mutasi"
+          idPrefix="wallet-mutation"
+        />
       </section>
 
       {/* Add / Edit Wallet Modal */}
