@@ -1,0 +1,1666 @@
+import { useMemo, useState, FormEvent, useEffect, useRef, ChangeEvent } from 'react';
+import {
+  Wallet,
+  Banknote,
+  Landmark,
+  Smartphone,
+  PiggyBank,
+  CreditCard,
+  Plus,
+  Pencil,
+  Trash2,
+  ArrowDownLeft,
+  ArrowUpRight,
+  Calculator,
+  X,
+  Check,
+  AlertCircle,
+  ImagePlus,
+  Image as ImageIcon,
+  Download,
+  Loader2,
+  RotateCcw,
+} from 'lucide-react';
+import {
+  UserProfile,
+  WalletIconKey,
+  WalletItem,
+  WalletTransaction,
+  WalletTransactionType,
+} from '../types';
+import { WALLET_COLOR_PRESETS, WALLET_ICON_OPTIONS } from '../data/seed';
+import {
+  formatDateOnly,
+  formatPlainNumber,
+  formatRupiah,
+  generateId,
+  parseCurrencyDigits,
+} from '../utils/format';
+import { OwnerAccessDenied } from './OwnerAccessDenied';
+import { MiniCalculator } from './MiniCalculator';
+import { ConfirmDialog } from './ConfirmDialog';
+import {
+  compressImageFileToDataUrl,
+  estimateDataUrlSizeBytes,
+  formatKilobytes,
+  isSafeImageDataUrl,
+} from '../utils/image';
+
+interface WalletViewProps {
+  wallets: WalletItem[];
+  walletTransactions: WalletTransaction[];
+  expenseCategories: string[];
+  userProfile: UserProfile | null;
+  onAddWallet: (wallet: WalletItem) => void;
+  onUpdateWallet: (wallet: WalletItem) => void;
+  onDeleteWallet: (walletId: string) => void;
+  onAddWalletTransaction: (trx: WalletTransaction) => void;
+  onDeleteWalletTransaction: (trxId: string) => void;
+  onAddExpenseCategory: (category: string) => void;
+}
+
+function getTodayDateInput(): string {
+  const d = new Date();
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function renderWalletIcon(icon: WalletIconKey, className = 'h-5 w-5') {
+  switch (icon) {
+    case 'banknote':
+      return <Banknote className={className} />;
+    case 'landmark':
+      return <Landmark className={className} />;
+    case 'smartphone':
+      return <Smartphone className={className} />;
+    case 'piggybank':
+      return <PiggyBank className={className} />;
+    case 'creditcard':
+      return <CreditCard className={className} />;
+    case 'wallet':
+    default:
+      return <Wallet className={className} />;
+  }
+}
+
+interface ComputedWalletStats {
+  wallet: WalletItem;
+  totalIn: number;
+  totalOut: number;
+  endingBalance: number;
+  mutationCount: number;
+}
+
+export function WalletView({
+  wallets,
+  walletTransactions,
+  expenseCategories,
+  userProfile,
+  onAddWallet,
+  onUpdateWallet,
+  onDeleteWallet,
+  onAddWalletTransaction,
+  onDeleteWalletTransaction,
+  onAddExpenseCategory,
+}: WalletViewProps) {
+  // Active wallet filter ('all' or specific walletId)
+  const [selectedWalletFilter, setSelectedWalletFilter] = useState<string>('all');
+
+  // Add/Edit Wallet modal state
+  const [walletModalOpen, setWalletModalOpen] = useState(false);
+  const [editingWallet, setEditingWallet] = useState<WalletItem | null>(null);
+  const [walletName, setWalletName] = useState('');
+  const [walletInitialRaw, setWalletInitialRaw] = useState('0');
+  const [walletDesc, setWalletDesc] = useState('');
+  const [walletColor, setWalletColor] = useState(WALLET_COLOR_PRESETS[0].hex);
+  const [walletIcon, setWalletIcon] = useState<WalletIconKey>('wallet');
+  const [walletFormError, setWalletFormError] = useState<string | null>(null);
+
+  // Confirm delete dialogs
+  const [deleteWalletTarget, setDeleteWalletTarget] = useState<WalletItem | null>(null);
+  const [deleteTrxTarget, setDeleteTrxTarget] = useState<WalletTransaction | null>(null);
+
+  // Mutation form state
+  const [trxWalletId, setTrxWalletId] = useState<string>(() => wallets[0]?.id ?? '');
+  const [trxType, setTrxType] = useState<WalletTransactionType>('expense');
+  const [trxAmountRaw, setTrxAmountRaw] = useState<string>('');
+  const [trxExpenseCategory, setTrxExpenseCategory] = useState<string>(
+    () => expenseCategories[0] ?? 'Operasional'
+  );
+  const [trxIncomeSource, setTrxIncomeSource] = useState<string>('');
+  const [trxDate, setTrxDate] = useState<string>(() => getTodayDateInput());
+  const [trxNote, setTrxNote] = useState<string>('');
+  const [trxProofUrl, setTrxProofUrl] = useState<string | null>(null);
+  const [trxProofName, setTrxProofName] = useState<string>('');
+  const [trxProofLoading, setTrxProofLoading] = useState<boolean>(false);
+  const [trxProofError, setTrxProofError] = useState<string | null>(null);
+  const proofInputRef = useRef<HTMLInputElement | null>(null);
+  const [proofPreviewTrx, setProofPreviewTrx] = useState<WalletTransaction | null>(null);
+  const [trxError, setTrxError] = useState<string | null>(null);
+  const [calcResetSignal, setCalcResetSignal] = useState<number>(0);
+  const [showCalcMobile, setShowCalcMobile] = useState<boolean>(false);
+
+  // Inline new expense category state
+  const [addingCategory, setAddingCategory] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [newCategoryError, setNewCategoryError] = useState<string | null>(null);
+
+  // Close proof lightbox on Escape
+  useEffect(() => {
+    if (!proofPreviewTrx) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setProofPreviewTrx(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [proofPreviewTrx]);
+
+  // Keep selected wallet filter & form walletId valid when wallets change
+  useEffect(() => {
+    if (
+      selectedWalletFilter !== 'all' &&
+      !wallets.some((w) => w.id === selectedWalletFilter)
+    ) {
+      setSelectedWalletFilter('all');
+    }
+    if (wallets.length > 0 && !wallets.some((w) => w.id === trxWalletId)) {
+      setTrxWalletId(wallets[0].id);
+    } else if (wallets.length === 0 && trxWalletId !== '') {
+      setTrxWalletId('');
+    }
+  }, [wallets, selectedWalletFilter, trxWalletId]);
+
+  useEffect(() => {
+    if (expenseCategories.length > 0 && !expenseCategories.includes(trxExpenseCategory)) {
+      setTrxExpenseCategory(expenseCategories[0]);
+    }
+  }, [expenseCategories, trxExpenseCategory]);
+
+  // Pre-compute running balance per transaction per wallet (oldest -> newest)
+  const { walletStatsList, walletStatsMap, runningBalanceMap, totalsAll } = useMemo(() => {
+    const statsMap = new Map<string, ComputedWalletStats>();
+    const runningMap = new Map<string, number>();
+
+    for (const w of wallets) {
+      statsMap.set(w.id, {
+        wallet: w,
+        totalIn: 0,
+        totalOut: 0,
+        endingBalance: w.initialBalance,
+        mutationCount: 0,
+      });
+    }
+
+    // Sort chronologically (oldest first) for exact running balances
+    const chronological = [...walletTransactions].sort((a, b) => {
+      if (a.date !== b.date) return a.date.localeCompare(b.date);
+      return a.createdAt.localeCompare(b.createdAt);
+    });
+
+    for (const trx of chronological) {
+      const entry = statsMap.get(trx.walletId);
+      if (!entry) continue;
+      if (trx.type === 'income') {
+        entry.totalIn += trx.amount;
+        entry.endingBalance += trx.amount;
+      } else {
+        entry.totalOut += trx.amount;
+        entry.endingBalance -= trx.amount;
+      }
+      entry.mutationCount += 1;
+      runningMap.set(trx.id, entry.endingBalance);
+    }
+
+    const list = wallets.map((w) => statsMap.get(w.id)!);
+    const totalInitial = list.reduce((acc, s) => acc + s.wallet.initialBalance, 0);
+    const totalInAll = list.reduce((acc, s) => acc + s.totalIn, 0);
+    const totalOutAll = list.reduce((acc, s) => acc + s.totalOut, 0);
+    const totalEnding = list.reduce((acc, s) => acc + s.endingBalance, 0);
+
+    return {
+      walletStatsList: list,
+      walletStatsMap: statsMap,
+      runningBalanceMap: runningMap,
+      totalsAll: {
+        initial: totalInitial,
+        totalIn: totalInAll,
+        totalOut: totalOutAll,
+        ending: totalEnding,
+        mutationCount: walletTransactions.length,
+      },
+    };
+  }, [wallets, walletTransactions]);
+
+  // Filtered mutations (newest first for display)
+  const displayedTransactions = useMemo(() => {
+    const filtered =
+      selectedWalletFilter === 'all'
+        ? walletTransactions
+        : walletTransactions.filter((t) => t.walletId === selectedWalletFilter);
+
+    return [...filtered].sort((a, b) => {
+      if (a.date !== b.date) return b.date.localeCompare(a.date);
+      return b.createdAt.localeCompare(a.createdAt);
+    });
+  }, [walletTransactions, selectedWalletFilter]);
+
+  const activeSummary = useMemo(() => {
+    if (selectedWalletFilter === 'all') {
+      return {
+        label: 'Semua Dompet',
+        initial: totalsAll.initial,
+        totalIn: totalsAll.totalIn,
+        totalOut: totalsAll.totalOut,
+        ending: totalsAll.ending,
+        count: totalsAll.mutationCount,
+      };
+    }
+    const stat = walletStatsMap.get(selectedWalletFilter);
+    if (!stat) {
+      return {
+        label: 'Dompet',
+        initial: 0,
+        totalIn: 0,
+        totalOut: 0,
+        ending: 0,
+        count: 0,
+      };
+    }
+    return {
+      label: stat.wallet.name,
+      initial: stat.wallet.initialBalance,
+      totalIn: stat.totalIn,
+      totalOut: stat.totalOut,
+      ending: stat.endingBalance,
+      count: stat.mutationCount,
+    };
+  }, [selectedWalletFilter, totalsAll, walletStatsMap]);
+
+  if (!userProfile || userProfile.role !== 'owner' || !userProfile.isActive) {
+    return <OwnerAccessDenied featureName="Dompet" userProfile={userProfile} />;
+  }
+
+  // Handlers for Wallet Modal
+  const openAddWalletModal = () => {
+    setEditingWallet(null);
+    setWalletName('');
+    setWalletInitialRaw('0');
+    setWalletDesc('');
+    setWalletColor(WALLET_COLOR_PRESETS[wallets.length % WALLET_COLOR_PRESETS.length].hex);
+    setWalletIcon('wallet');
+    setWalletFormError(null);
+    setWalletModalOpen(true);
+  };
+
+  const openEditWalletModal = (wallet: WalletItem) => {
+    setEditingWallet(wallet);
+    setWalletName(wallet.name);
+    setWalletInitialRaw(String(wallet.initialBalance));
+    setWalletDesc(wallet.description);
+    setWalletColor(wallet.color);
+    setWalletIcon(wallet.icon);
+    setWalletFormError(null);
+    setWalletModalOpen(true);
+  };
+
+  const handleWalletSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const cleanName = walletName.trim();
+    if (!cleanName) {
+      setWalletFormError('Nama dompet wajib diisi.');
+      return;
+    }
+    const isDuplicate = wallets.some(
+      (w) =>
+        w.name.toLowerCase() === cleanName.toLowerCase() &&
+        w.id !== editingWallet?.id
+    );
+    if (isDuplicate) {
+      setWalletFormError('Nama dompet sudah digunakan.');
+      return;
+    }
+
+    const initialBalance = parseCurrencyDigits(walletInitialRaw);
+
+    if (editingWallet) {
+      onUpdateWallet({
+        ...editingWallet,
+        name: cleanName,
+        initialBalance,
+        description: walletDesc.trim(),
+        color: walletColor,
+        icon: walletIcon,
+      });
+    } else {
+      const created: WalletItem = {
+        id: generateId('wallet'),
+        name: cleanName,
+        initialBalance,
+        description: walletDesc.trim(),
+        color: walletColor,
+        icon: walletIcon,
+        createdAt: new Date().toISOString(),
+      };
+      onAddWallet(created);
+      setTrxWalletId(created.id);
+    }
+
+    setWalletModalOpen(false);
+  };
+
+  // Handlers for Mutation Form
+  const handleSelectWalletFilter = (filterId: string) => {
+    setSelectedWalletFilter(filterId);
+    if (filterId !== 'all') {
+      setTrxWalletId(filterId);
+    }
+  };
+
+  const handleAddCategoryInline = () => {
+    const clean = newCategoryName.trim();
+    if (!clean) {
+      setNewCategoryError('Masukkan nama kategori.');
+      return;
+    }
+    if (expenseCategories.some((c) => c.toLowerCase() === clean.toLowerCase())) {
+      setNewCategoryError('Kategori sudah ada.');
+      return;
+    }
+    onAddExpenseCategory(clean);
+    setTrxExpenseCategory(clean);
+    setNewCategoryName('');
+    setNewCategoryError(null);
+    setAddingCategory(false);
+  };
+
+  const handleUseCalcResult = (amount: number) => {
+    setTrxAmountRaw(String(amount));
+    if (trxError) setTrxError(null);
+  };
+
+  const handleProofFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setTrxProofLoading(true);
+    setTrxProofError(null);
+    try {
+      const compressed = await compressImageFileToDataUrl(file);
+      setTrxProofUrl(compressed);
+      setTrxProofName(file.name);
+    } catch (err) {
+      setTrxProofError(
+        err instanceof Error ? err.message : 'Gagal memproses foto bukti transaksi.'
+      );
+      if (proofInputRef.current) proofInputRef.current.value = '';
+    } finally {
+      setTrxProofLoading(false);
+    }
+  };
+
+  const handleClearProof = () => {
+    setTrxProofUrl(null);
+    setTrxProofName('');
+    setTrxProofError(null);
+    if (proofInputRef.current) proofInputRef.current.value = '';
+  };
+
+  const handleDownloadProof = (trx: WalletTransaction) => {
+    if (!isSafeImageDataUrl(trx.proofUrl)) return;
+    const kind = trx.type === 'income' ? 'pemasukan' : 'pengeluaran';
+    const safeDate = (trx.date || 'transaksi').replace(/[^\d-]/g, '');
+    const safeId = trx.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(-6);
+    const link = document.createElement('a');
+    link.href = trx.proofUrl;
+    link.download = `bukti-sekop-${safeDate}-${kind}-${safeId}.jpg`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const handleMutationSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (trxProofLoading) {
+      setTrxError('Tunggu hingga proses kompresi foto bukti selesai.');
+      return;
+    }
+    if (wallets.length === 0 || !trxWalletId) {
+      setTrxError('Buat dompet terlebih dahulu sebelum mencatat mutasi.');
+      return;
+    }
+    const amount = parseCurrencyDigits(trxAmountRaw);
+    if (amount <= 0) {
+      setTrxError('Nominal mutasi harus lebih dari Rp 0.');
+      return;
+    }
+    if (!trxDate) {
+      setTrxError('Tanggal mutasi wajib dipilih.');
+      return;
+    }
+    if (trxType === 'expense' && !trxExpenseCategory.trim()) {
+      setTrxError('Pilih kategori pengeluaran.');
+      return;
+    }
+
+    const newTrx: WalletTransaction = {
+      id: generateId('wtrx'),
+      walletId: trxWalletId,
+      type: trxType,
+      amount,
+      expenseCategory: trxType === 'expense' ? trxExpenseCategory.trim() : '',
+      incomeSource: trxType === 'income' ? trxIncomeSource.trim() : '',
+      date: trxDate,
+      note: trxNote.trim(),
+      ...(trxProofUrl ? { proofUrl: trxProofUrl } : {}),
+      createdAt: new Date().toISOString(),
+    };
+
+    onAddWalletTransaction(newTrx);
+    setTrxAmountRaw('');
+    setTrxIncomeSource('');
+    setTrxNote('');
+    handleClearProof();
+    setTrxError(null);
+    setCalcResetSignal((n) => n + 1);
+  };
+
+  const parsedTrxAmount = parseCurrencyDigits(trxAmountRaw);
+  const deleteWalletMutationCount = deleteWalletTarget
+    ? walletStatsMap.get(deleteWalletTarget.id)?.mutationCount ?? 0
+    : 0;
+
+  return (
+    <div className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 pb-28 sm:px-6 lg:pb-10">
+      {/* Page Header */}
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h1 className="font-display text-2xl font-bold tracking-tight text-[#111827] sm:text-3xl">
+            Dompet
+          </h1>
+          <p className="mt-1 text-sm text-[#4B5563]">
+            Kelola saldo kas, rekening, pemasukan, dan pengeluaran operasional Sekop Purwakarta.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={openAddWalletModal}
+            className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#0F766E] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#115E59] active:scale-[0.98]"
+          >
+            <Plus className="h-4 w-4" />
+            <span>Tambah Dompet</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Summary & Wallet Cards */}
+      <section className="mt-6" aria-label="Ringkasan saldo dompet">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {/* Aggregate Total Card */}
+          <button
+            type="button"
+            onClick={() => handleSelectWalletFilter('all')}
+            className={`flex flex-col justify-between rounded-2xl border p-5 text-left transition-colors ${
+              selectedWalletFilter === 'all'
+                ? 'border-[#0F766E] bg-[#111827] text-white'
+                : 'border-[#111827] bg-[#111827] text-white hover:bg-[#1F2937]'
+            }`}
+          >
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold tracking-wider text-[#9CA3AF] uppercase">
+                  Total Saldo Semua Dompet
+                </span>
+                <Wallet className="h-4 w-4 text-[#5EEAD4]" />
+              </div>
+              <p className="mt-3 font-mono text-2xl font-bold tracking-tight text-white tabular-nums">
+                {formatRupiah(totalsAll.ending)}
+              </p>
+            </div>
+            <div className="mt-4 grid grid-cols-2 gap-3 border-t border-white/10 pt-3 text-xs">
+              <div>
+                <span className="text-[#9CA3AF]">Total Masuk</span>
+                <p className="mt-0.5 font-mono font-semibold text-[#5EEAD4] tabular-nums">
+                  +{formatPlainNumber(totalsAll.totalIn)}
+                </p>
+              </div>
+              <div>
+                <span className="text-[#9CA3AF]">Total Keluar</span>
+                <p className="mt-0.5 font-mono font-semibold text-[#FCA5A5] tabular-nums">
+                  -{formatPlainNumber(totalsAll.totalOut)}
+                </p>
+              </div>
+            </div>
+          </button>
+
+          {/* Individual Wallet Cards */}
+          {walletStatsList.map(({ wallet, totalIn, totalOut, endingBalance, mutationCount }) => {
+            const isSelected = selectedWalletFilter === wallet.id;
+            return (
+              <div
+                key={wallet.id}
+                className={`flex flex-col justify-between rounded-2xl border bg-white p-5 transition-colors ${
+                  isSelected
+                    ? 'border-[#0F766E] ring-1 ring-[#0F766E]'
+                    : 'border-[#E5E7EB] hover:border-[#D1D5DB]'
+                }`}
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleSelectWalletFilter(wallet.id)}
+                      className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                    >
+                      <span
+                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white"
+                        style={{ backgroundColor: wallet.color }}
+                      >
+                        {renderWalletIcon(wallet.icon, 'h-5 w-5')}
+                      </span>
+                      <div className="min-w-0">
+                        <h2 className="truncate font-display text-base font-bold text-[#111827]">
+                          {wallet.name}
+                        </h2>
+                        <p className="truncate text-xs text-[#6B7280]">
+                          {wallet.description || `${mutationCount} mutasi tercatat`}
+                        </p>
+                      </div>
+                    </button>
+
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => openEditWalletModal(wallet)}
+                        className="flex h-8 w-8 items-center justify-center rounded-lg text-[#6B7280] transition-colors hover:bg-[#F3F4F6] hover:text-[#111827]"
+                        aria-label={`Edit dompet ${wallet.name}`}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteWalletTarget(wallet)}
+                        className="flex h-8 w-8 items-center justify-center rounded-lg text-[#6B7280] transition-colors hover:bg-[#FEF2F2] hover:text-[#B91C1C]"
+                        aria-label={`Hapus dompet ${wallet.name}`}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleSelectWalletFilter(wallet.id)}
+                    className="mt-4 block w-full text-left"
+                  >
+                    <span className="text-[11px] font-semibold text-[#6B7280]">Saldo Akhir</span>
+                    <p
+                      className={`mt-0.5 font-mono text-xl font-bold tracking-tight tabular-nums ${
+                        endingBalance < 0 ? 'text-[#B91C1C]' : 'text-[#111827]'
+                      }`}
+                    >
+                      {formatRupiah(endingBalance)}
+                    </p>
+                  </button>
+                </div>
+
+                <div className="mt-4 grid grid-cols-2 gap-3 border-t border-[#F3F4F6] pt-3 text-xs">
+                  <div>
+                    <span className="text-[#6B7280]">Masuk</span>
+                    <p className="mt-0.5 font-mono font-semibold text-[#0F766E] tabular-nums">
+                      +{formatPlainNumber(totalIn)}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-[#6B7280]">Keluar</span>
+                    <p className="mt-0.5 font-mono font-semibold text-[#B91C1C] tabular-nums">
+                      -{formatPlainNumber(totalOut)}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+
+          {wallets.length === 0 && (
+            <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[#D1D5DB] bg-white p-6 text-center sm:col-span-1 lg:col-span-2 xl:col-span-3">
+              <Wallet className="h-7 w-7 text-[#9CA3AF]" />
+              <p className="mt-2 text-sm font-semibold text-[#111827]">
+                Belum ada dompet yang dibuat
+              </p>
+              <p className="mt-1 text-xs text-[#6B7280]">
+                Tambahkan dompet kas tunai atau rekening bank untuk mulai mencatat mutasi.
+              </p>
+              <button
+                type="button"
+                onClick={openAddWalletModal}
+                className="mt-4 inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#0F766E] px-4 text-xs font-semibold text-white hover:bg-[#115E59]"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Tambah Dompet Pertama</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Input Pemasukan / Pengeluaran + Mini Calculator */}
+      <section className="mt-6 rounded-2xl border border-[#E5E7EB] bg-white p-5 sm:p-6">
+        <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="font-display text-lg font-bold text-[#111827]">
+              Catat Pemasukan / Pengeluaran
+            </h2>
+            <p className="text-xs text-[#6B7280]">
+              Saldo dompet otomatis diperbarui setiap kali mutasi disimpan.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowCalcMobile((prev) => !prev)}
+            className="mt-2 inline-flex min-h-[38px] items-center justify-center gap-1.5 self-start rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] px-3 text-xs font-semibold text-[#111827] hover:bg-[#F3F4F6] lg:hidden"
+          >
+            <Calculator className="h-4 w-4 text-[#0F766E]" />
+            <span>{showCalcMobile ? 'Sembunyikan Kalkulator' : 'Buka Kalkulator'}</span>
+          </button>
+        </div>
+
+        <div className="mt-5 grid gap-6 lg:grid-cols-[1fr_300px]">
+          <form onSubmit={handleMutationSubmit} className="space-y-4">
+            {/* Segmented Type Selector */}
+            <div className="grid grid-cols-2 gap-2 rounded-xl bg-[#F3F4F6] p-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setTrxType('income');
+                  if (trxError) setTrxError(null);
+                }}
+                className={`flex min-h-[42px] items-center justify-center gap-2 rounded-lg text-sm font-semibold transition-colors ${
+                  trxType === 'income'
+                    ? 'bg-[#0F766E] text-white shadow-xs'
+                    : 'text-[#4B5563] hover:text-[#111827]'
+                }`}
+              >
+                <ArrowDownLeft className="h-4 w-4" />
+                <span>Pemasukan</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setTrxType('expense');
+                  if (trxError) setTrxError(null);
+                }}
+                className={`flex min-h-[42px] items-center justify-center gap-2 rounded-lg text-sm font-semibold transition-colors ${
+                  trxType === 'expense'
+                    ? 'bg-[#B91C1C] text-white shadow-xs'
+                    : 'text-[#4B5563] hover:text-[#111827]'
+                }`}
+              >
+                <ArrowUpRight className="h-4 w-4" />
+                <span>Pengeluaran</span>
+              </button>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              {/* Target Wallet */}
+              <div>
+                <label
+                  htmlFor="trx-wallet"
+                  className="mb-1.5 block text-xs font-semibold text-[#374151]"
+                >
+                  Dompet Tujuan
+                </label>
+                <select
+                  id="trx-wallet"
+                  value={trxWalletId}
+                  onChange={(e) => setTrxWalletId(e.target.value)}
+                  disabled={wallets.length === 0}
+                  className="min-h-[44px] w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 text-sm font-medium text-[#111827] focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none disabled:bg-[#F3F4F6]"
+                >
+                  {wallets.length === 0 ? (
+                    <option value="">Belum ada dompet</option>
+                  ) : (
+                    wallets.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.name} ({formatRupiah(walletStatsMap.get(w.id)?.endingBalance ?? w.initialBalance)})
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
+
+              {/* Date */}
+              <div>
+                <label
+                  htmlFor="trx-date"
+                  className="mb-1.5 block text-xs font-semibold text-[#374151]"
+                >
+                  Tanggal
+                </label>
+                <input
+                  id="trx-date"
+                  type="date"
+                  value={trxDate}
+                  onChange={(e) => setTrxDate(e.target.value)}
+                  className="min-h-[44px] w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 text-sm font-medium text-[#111827] focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              {/* Amount */}
+              <div>
+                <label
+                  htmlFor="trx-amount"
+                  className="mb-1.5 block text-xs font-semibold text-[#374151]"
+                >
+                  Nominal (Rp)
+                </label>
+                <div className="relative">
+                  <span className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-sm font-semibold text-[#6B7280]">
+                    Rp
+                  </span>
+                  <input
+                    id="trx-amount"
+                    type="text"
+                    inputMode="numeric"
+                    value={trxAmountRaw ? formatPlainNumber(parsedTrxAmount) : ''}
+                    onChange={(e) => {
+                      const digits = e.target.value.replace(/[^\d]/g, '');
+                      setTrxAmountRaw(digits);
+                      if (trxError) setTrxError(null);
+                    }}
+                    placeholder="0"
+                    className="min-h-[44px] w-full rounded-xl border border-[#D1D5DB] bg-white py-2 pr-3.5 pl-11 font-mono text-base font-bold text-[#111827] tabular-nums focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none"
+                  />
+                </div>
+                <p className="mt-1 text-[11px] text-[#6B7280]">
+                  Ketik nominal langsung atau klik &quot;Gunakan Hasil&quot; di kalkulator.
+                </p>
+              </div>
+
+              {/* Conditional Category (Expense) or Source (Income) */}
+              {trxType === 'expense' ? (
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="trx-expense-cat"
+                      className="text-xs font-semibold text-[#374151]"
+                    >
+                      Kategori Pengeluaran
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddingCategory((prev) => !prev);
+                        setNewCategoryError(null);
+                      }}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#0F766E] hover:underline"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>{addingCategory ? 'Batal' : 'Kategori Baru'}</span>
+                    </button>
+                  </div>
+
+                  {addingCategory ? (
+                    <div className="space-y-1.5">
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={newCategoryName}
+                          onChange={(e) => {
+                            setNewCategoryName(e.target.value);
+                            if (newCategoryError) setNewCategoryError(null);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handleAddCategoryInline();
+                            }
+                          }}
+                          placeholder="Nama kategori baru..."
+                          autoFocus
+                          className="min-h-[44px] flex-1 rounded-xl border border-[#0F766E] bg-white px-3 text-sm font-medium text-[#111827] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleAddCategoryInline}
+                          className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[#0F766E] px-3.5 text-white hover:bg-[#115E59]"
+                          aria-label="Simpan kategori pengeluaran baru"
+                        >
+                          <Check className="h-4 w-4" />
+                        </button>
+                      </div>
+                      {newCategoryError && (
+                        <p className="text-[11px] font-semibold text-[#B91C1C]">
+                          {newCategoryError}
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <select
+                      id="trx-expense-cat"
+                      value={trxExpenseCategory}
+                      onChange={(e) => setTrxExpenseCategory(e.target.value)}
+                      className="min-h-[44px] w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 text-sm font-medium text-[#111827] focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none"
+                    >
+                      {expenseCategories.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {cat}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              ) : (
+                <div>
+                  <label
+                    htmlFor="trx-income-source"
+                    className="mb-1.5 block text-xs font-semibold text-[#374151]"
+                  >
+                    Sumber Pemasukan (Opsional)
+                  </label>
+                  <input
+                    id="trx-income-source"
+                    type="text"
+                    value={trxIncomeSource}
+                    onChange={(e) => setTrxIncomeSource(e.target.value)}
+                    placeholder="Contoh: Setoran Kasir, Settlement QRIS"
+                    className="min-h-[44px] w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 text-sm font-medium text-[#111827] focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none"
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Note */}
+            <div>
+              <label
+                htmlFor="trx-note"
+                className="mb-1.5 block text-xs font-semibold text-[#374151]"
+              >
+                Catatan Singkat (Opsional)
+              </label>
+              <input
+                id="trx-note"
+                type="text"
+                value={trxNote}
+                onChange={(e) => setTrxNote(e.target.value)}
+                placeholder={
+                  trxType === 'expense'
+                    ? 'Contoh: Beli kopi arabika 1 kg & susu'
+                    : 'Contoh: Rekap penjualan shift pagi'
+                }
+                className="min-h-[44px] w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 text-sm font-medium text-[#111827] focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none"
+              />
+            </div>
+
+            {/* Optional Proof of Payment / Transaction Photo */}
+            <div>
+              <label
+                htmlFor="trx-proof-input"
+                className="mb-1.5 block text-xs font-semibold text-[#374151]"
+              >
+                Upload Bukti Pembayaran / Transaksi (Opsional)
+              </label>
+              <input
+                ref={proofInputRef}
+                id="trx-proof-input"
+                type="file"
+                accept="image/*"
+                onChange={(e) => void handleProofFileChange(e)}
+                className="hidden"
+              />
+
+              {trxProofLoading ? (
+                <div className="flex min-h-[64px] items-center justify-center gap-2 rounded-xl border border-dashed border-[#0F766E]/50 bg-[#F0FDFA] px-4 py-3 text-xs font-semibold text-[#0F766E]">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>Mengompres foto bukti...</span>
+                </div>
+              ) : trxProofUrl ? (
+                <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setProofPreviewTrx({
+                        id: 'preview',
+                        walletId: trxWalletId,
+                        type: trxType,
+                        amount: parseCurrencyDigits(trxAmountRaw),
+                        expenseCategory: trxType === 'expense' ? trxExpenseCategory : '',
+                        incomeSource: trxType === 'income' ? trxIncomeSource : '',
+                        date: trxDate,
+                        note: trxNote.trim() || trxProofName,
+                        proofUrl: trxProofUrl,
+                        createdAt: new Date().toISOString(),
+                      })
+                    }
+                    className="group relative h-16 w-16 shrink-0 overflow-hidden rounded-lg border border-[#D1D5DB] bg-white focus-visible:outline-2 focus-visible:outline-[#0F766E]"
+                    title="Klik untuk memperbesar pratinjau"
+                  >
+                    <img
+                      src={trxProofUrl}
+                      alt="Pratinjau bukti transaksi"
+                      className="h-full w-full object-cover transition-transform group-hover:scale-105"
+                    />
+                  </button>
+
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-semibold text-[#111827]">
+                      {trxProofName || 'Bukti transaksi siap disimpan'}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-[#6B7280]">
+                      Ukuran terkompres: {formatKilobytes(estimateDataUrlSizeBytes(trxProofUrl))}
+                    </p>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => proofInputRef.current?.click()}
+                      className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[#D1D5DB] bg-white px-2.5 text-xs font-semibold text-[#111827] transition-colors hover:bg-[#F3F4F6]"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      <span>Ganti Foto</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleClearProof}
+                      className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-2.5 text-xs font-semibold text-[#B91C1C] transition-colors hover:bg-[#FEE2E2]"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>Hapus</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => proofInputRef.current?.click()}
+                  className="flex min-h-[56px] w-full items-center justify-center gap-2.5 rounded-xl border border-dashed border-[#D1D5DB] bg-[#F9FAFB] px-4 py-3 text-left transition-colors hover:border-[#0F766E] hover:bg-[#F0FDFA]/60"
+                >
+                  <ImagePlus className="h-4 w-4 shrink-0 text-[#0F766E]" />
+                  <span className="text-xs font-semibold text-[#374151]">
+                    Pilih Foto / Ambil Kamera{' '}
+                    <span className="font-normal text-[#6B7280]">
+                      (Nota, struk, atau screenshot transfer)
+                    </span>
+                  </span>
+                </button>
+              )}
+
+              {trxProofError && (
+                <p className="mt-1.5 text-[11px] font-semibold text-[#B91C1C]">
+                  {trxProofError}
+                </p>
+              )}
+            </div>
+
+            {trxError && (
+              <div
+                role="alert"
+                className="flex items-center gap-2 rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-3 py-2.5 text-xs font-semibold text-[#B91C1C]"
+              >
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{trxError}</span>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={wallets.length === 0 || trxProofLoading}
+              className={`flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl px-5 text-sm font-bold text-white transition-colors active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 ${
+                trxType === 'income'
+                  ? 'bg-[#0F766E] hover:bg-[#115E59]'
+                  : 'bg-[#B91C1C] hover:bg-[#991B1B]'
+              }`}
+            >
+              {trxType === 'income' ? (
+                <>
+                  <ArrowDownLeft className="h-4 w-4" />
+                  <span>Simpan Pemasukan</span>
+                </>
+              ) : (
+                <>
+                  <ArrowUpRight className="h-4 w-4" />
+                  <span>Simpan Pengeluaran</span>
+                </>
+              )}
+            </button>
+          </form>
+
+          {/* Integrated Mini Calculator */}
+          <div className={showCalcMobile ? 'block' : 'hidden lg:block'}>
+            <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-[#374151]">
+              <Calculator className="h-4 w-4 text-[#0F766E]" />
+              <span>Kalkulator Nominal Mutasi</span>
+            </div>
+            <MiniCalculator
+              onUseResult={handleUseCalcResult}
+              currentTotal={parsedTrxAmount}
+              resetSignal={calcResetSignal}
+            />
+          </div>
+        </div>
+      </section>
+
+      {/* Filter & Laporan Tabel per Dompet */}
+      <section className="mt-6 rounded-2xl border border-[#E5E7EB] bg-white p-5 sm:p-6">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="font-display text-lg font-bold text-[#111827]">
+              Laporan Mutasi Dompet
+            </h2>
+            <p className="text-xs text-[#6B7280]">
+              Pilih tab dompet untuk memantau saldo awal, total masuk/keluar, dan saldo berjalan.
+            </p>
+          </div>
+          <span className="text-xs font-semibold text-[#6B7280]">
+            {displayedTransactions.length} mutasi ditampilkan
+          </span>
+        </div>
+
+        {/* Wallet Filter Tabs */}
+        <div
+          className="pos-scroll mt-4 flex gap-2 overflow-x-auto pb-1"
+          role="tablist"
+          aria-label="Filter dompet"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={selectedWalletFilter === 'all'}
+            onClick={() => handleSelectWalletFilter('all')}
+            className={`min-h-[38px] shrink-0 rounded-xl border px-3.5 text-xs font-semibold transition-colors ${
+              selectedWalletFilter === 'all'
+                ? 'border-[#111827] bg-[#111827] text-white'
+                : 'border-[#E5E7EB] bg-white text-[#4B5563] hover:bg-[#F9FAFB] hover:text-[#111827]'
+            }`}
+          >
+            Semua Dompet
+          </button>
+
+          {wallets.map((w) => {
+            const active = selectedWalletFilter === w.id;
+            return (
+              <button
+                key={w.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => handleSelectWalletFilter(w.id)}
+                className={`inline-flex min-h-[38px] shrink-0 items-center gap-2 rounded-xl border px-3.5 text-xs font-semibold transition-colors ${
+                  active
+                    ? 'border-[#0F766E] bg-[#0F766E] text-white'
+                    : 'border-[#E5E7EB] bg-white text-[#4B5563] hover:bg-[#F9FAFB] hover:text-[#111827]'
+                }`}
+              >
+                <span
+                  className="h-2.5 w-2.5 shrink-0 rounded-full"
+                  style={{ backgroundColor: active ? '#FFFFFF' : w.color }}
+                  aria-hidden="true"
+                />
+                <span>{w.name}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Per-Wallet Summary Strip */}
+        <div className="mt-4 grid grid-cols-2 gap-3 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-4 sm:grid-cols-4">
+          <div>
+            <span className="text-[11px] font-semibold text-[#6B7280]">
+              Saldo Awal ({activeSummary.label})
+            </span>
+            <p className="mt-0.5 font-mono text-sm font-bold text-[#111827] tabular-nums sm:text-base">
+              {formatRupiah(activeSummary.initial)}
+            </p>
+          </div>
+          <div>
+            <span className="text-[11px] font-semibold text-[#6B7280]">Total Masuk</span>
+            <p className="mt-0.5 font-mono text-sm font-bold text-[#0F766E] tabular-nums sm:text-base">
+              +{formatRupiah(activeSummary.totalIn)}
+            </p>
+          </div>
+          <div>
+            <span className="text-[11px] font-semibold text-[#6B7280]">Total Keluar</span>
+            <p className="mt-0.5 font-mono text-sm font-bold text-[#B91C1C] tabular-nums sm:text-base">
+              -{formatRupiah(activeSummary.totalOut)}
+            </p>
+          </div>
+          <div>
+            <span className="text-[11px] font-semibold text-[#6B7280]">Saldo Akhir</span>
+            <p
+              className={`mt-0.5 font-mono text-sm font-bold tabular-nums sm:text-base ${
+                activeSummary.ending < 0 ? 'text-[#B91C1C]' : 'text-[#111827]'
+              }`}
+            >
+              {formatRupiah(activeSummary.ending)}
+            </p>
+          </div>
+        </div>
+
+        {/* Desktop Table */}
+        <div className="mt-4 hidden overflow-x-auto md:block">
+          <table className="w-full min-w-[780px] border-collapse text-left text-sm">
+            <thead>
+              <tr className="border-b border-[#E5E7EB] text-[11px] font-semibold tracking-wider text-[#6B7280] uppercase">
+                <th className="py-3 pr-3">Tanggal</th>
+                {selectedWalletFilter === 'all' && <th className="py-3 pr-3">Dompet</th>}
+                <th className="py-3 pr-3">Jenis</th>
+                <th className="py-3 pr-3">Kategori / Sumber</th>
+                <th className="py-3 pr-3">Catatan</th>
+                <th className="py-3 pr-3 text-center">Bukti</th>
+                <th className="py-3 pr-3 text-right">Nominal</th>
+                <th className="py-3 pr-3 text-right">Saldo Berjalan</th>
+                <th className="py-3 pl-2 text-right">Aksi</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#F3F4F6]">
+              {displayedTransactions.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={selectedWalletFilter === 'all' ? 9 : 8}
+                    className="py-10 text-center text-sm text-[#6B7280]"
+                  >
+                    Belum ada catatan mutasi untuk pilihan dompet ini.
+                  </td>
+                </tr>
+              ) : (
+                displayedTransactions.map((trx) => {
+                  const walletObj = walletStatsMap.get(trx.walletId)?.wallet;
+                  const runningBal = runningBalanceMap.get(trx.id) ?? 0;
+                  const isIncome = trx.type === 'income';
+                  const hasProof = isSafeImageDataUrl(trx.proofUrl);
+                  return (
+                    <tr key={trx.id} className="hover:bg-[#F9FAFB]">
+                      <td className="py-3 pr-3 text-xs font-medium whitespace-nowrap text-[#374151] tabular-nums">
+                        {formatDateOnly(`${trx.date}T00:00:00`)}
+                      </td>
+                      {selectedWalletFilter === 'all' && (
+                        <td className="py-3 pr-3 text-xs font-semibold whitespace-nowrap text-[#111827]">
+                          <span className="inline-flex items-center gap-1.5">
+                            <span
+                              className="h-2 w-2 rounded-full"
+                              style={{ backgroundColor: walletObj?.color ?? '#6B7280' }}
+                            />
+                            <span>{walletObj?.name ?? '—'}</span>
+                          </span>
+                        </td>
+                      )}
+                      <td className="py-3 pr-3 text-xs font-semibold whitespace-nowrap">
+                        <span
+                          className={
+                            isIncome ? 'text-[#0F766E]' : 'text-[#B91C1C]'
+                          }
+                        >
+                          {isIncome ? 'Pemasukan' : 'Pengeluaran'}
+                        </span>
+                      </td>
+                      <td className="py-3 pr-3 text-xs font-medium text-[#374151]">
+                        {isIncome
+                          ? trx.incomeSource || '—'
+                          : trx.expenseCategory || 'Lainnya'}
+                      </td>
+                      <td className="py-3 pr-3 text-xs text-[#4B5563]">
+                        {trx.note || '—'}
+                      </td>
+                      <td className="py-3 pr-3 text-center whitespace-nowrap">
+                        {hasProof ? (
+                          <button
+                            type="button"
+                            onClick={() => setProofPreviewTrx(trx)}
+                            className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-[#CCFBF1] bg-[#F0FDFA] px-2.5 text-[11px] font-semibold text-[#0F766E] transition-colors hover:bg-[#CCFBF1]/70"
+                            title="Lihat foto bukti transaksi"
+                          >
+                            <ImageIcon className="h-3.5 w-3.5" />
+                            <span>Lihat Bukti</span>
+                          </button>
+                        ) : (
+                          <span className="text-xs text-[#9CA3AF]">-</span>
+                        )}
+                      </td>
+                      <td
+                        className={`py-3 pr-3 text-right font-mono text-xs font-bold whitespace-nowrap tabular-nums ${
+                          isIncome ? 'text-[#0F766E]' : 'text-[#B91C1C]'
+                        }`}
+                      >
+                        {isIncome ? '+' : '-'}
+                        {formatRupiah(trx.amount)}
+                      </td>
+                      <td
+                        className={`py-3 pr-3 text-right font-mono text-xs font-semibold whitespace-nowrap tabular-nums ${
+                          runningBal < 0 ? 'text-[#B91C1C]' : 'text-[#111827]'
+                        }`}
+                      >
+                        {formatRupiah(runningBal)}
+                      </td>
+                      <td className="py-3 pl-2 text-right">
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTrxTarget(trx)}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#6B7280] transition-colors hover:bg-[#FEF2F2] hover:text-[#B91C1C]"
+                          aria-label="Hapus mutasi"
+                          title="Hapus mutasi"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Mobile Cards */}
+        <div className="mt-4 space-y-2.5 md:hidden">
+          {displayedTransactions.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-[#D1D5DB] py-8 text-center text-xs text-[#6B7280]">
+              Belum ada catatan mutasi untuk pilihan dompet ini.
+            </div>
+          ) : (
+            displayedTransactions.map((trx) => {
+              const walletObj = walletStatsMap.get(trx.walletId)?.wallet;
+              const runningBal = runningBalanceMap.get(trx.id) ?? 0;
+              const isIncome = trx.type === 'income';
+              return (
+                <div
+                  key={trx.id}
+                  className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                        <span
+                          className={`font-bold ${
+                            isIncome ? 'text-[#0F766E]' : 'text-[#B91C1C]'
+                          }`}
+                        >
+                          {isIncome ? 'Pemasukan' : 'Pengeluaran'}
+                        </span>
+                        <span className="text-[#9CA3AF]">•</span>
+                        <span className="font-medium text-[#4B5563]">
+                          {isIncome
+                            ? trx.incomeSource || 'Umum'
+                            : trx.expenseCategory || 'Lainnya'}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs text-[#6B7280]">
+                        {formatDateOnly(`${trx.date}T00:00:00`)}
+                        {walletObj ? ` · ${walletObj.name}` : ''}
+                      </p>
+                      {trx.note && (
+                        <p className="mt-1 text-xs font-medium text-[#111827]">{trx.note}</p>
+                      )}
+                      {isSafeImageDataUrl(trx.proofUrl) && (
+                        <button
+                          type="button"
+                          onClick={() => setProofPreviewTrx(trx)}
+                          className="mt-2 inline-flex min-h-[30px] items-center gap-1.5 rounded-lg border border-[#CCFBF1] bg-[#F0FDFA] px-2.5 text-[11px] font-semibold text-[#0F766E] transition-colors hover:bg-[#CCFBF1]/70"
+                        >
+                          <ImageIcon className="h-3.5 w-3.5" />
+                          <span>Lihat Bukti</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTrxTarget(trx)}
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#6B7280] hover:bg-[#FEF2F2] hover:text-[#B91C1C]"
+                      aria-label="Hapus mutasi"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  <div className="mt-2.5 flex items-baseline justify-between border-t border-[#E5E7EB] pt-2 text-xs">
+                    <span className="text-[#6B7280]">
+                      Saldo:{' '}
+                      <span className="font-mono font-semibold text-[#111827] tabular-nums">
+                        {formatRupiah(runningBal)}
+                      </span>
+                    </span>
+                    <span
+                      className={`font-mono text-sm font-bold tabular-nums ${
+                        isIncome ? 'text-[#0F766E]' : 'text-[#B91C1C]'
+                      }`}
+                    >
+                      {isIncome ? '+' : '-'}
+                      {formatRupiah(trx.amount)}
+                    </span>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </section>
+
+      {/* Add / Edit Wallet Modal */}
+      {walletModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="wallet-modal-title"
+          onClick={() => setWalletModalOpen(false)}
+        >
+          <div
+            className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-[#E5E7EB] bg-white p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2
+                  id="wallet-modal-title"
+                  className="font-display text-lg font-bold text-[#111827]"
+                >
+                  {editingWallet ? 'Edit Dompet' : 'Tambah Dompet Baru'}
+                </h2>
+                <p className="mt-0.5 text-xs text-[#6B7280]">
+                  Atur nama dompet, saldo awal, dan keterangan untuk memudahkan pencatatan kas.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setWalletModalOpen(false)}
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-[#6B7280] hover:bg-[#F3F4F6]"
+                aria-label="Tutup"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleWalletSubmit} className="mt-5 space-y-4">
+              <div>
+                <label
+                  htmlFor="wallet-name-input"
+                  className="mb-1.5 block text-xs font-semibold text-[#374151]"
+                >
+                  Nama Dompet
+                </label>
+                <input
+                  id="wallet-name-input"
+                  type="text"
+                  value={walletName}
+                  onChange={(e) => {
+                    setWalletName(e.target.value);
+                    if (walletFormError) setWalletFormError(null);
+                  }}
+                  placeholder="Contoh: Kas Tunai, Bank BCA, GoPay"
+                  autoFocus
+                  className="min-h-[44px] w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 text-sm font-medium text-[#111827] focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="wallet-initial-input"
+                  className="mb-1.5 block text-xs font-semibold text-[#374151]"
+                >
+                  Saldo Awal (Rp)
+                </label>
+                <div className="relative">
+                  <span className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-sm font-semibold text-[#6B7280]">
+                    Rp
+                  </span>
+                  <input
+                    id="wallet-initial-input"
+                    type="text"
+                    inputMode="numeric"
+                    value={
+                      walletInitialRaw
+                        ? formatPlainNumber(parseCurrencyDigits(walletInitialRaw))
+                        : '0'
+                    }
+                    onChange={(e) => setWalletInitialRaw(e.target.value.replace(/[^\d]/g, ''))}
+                    className="min-h-[44px] w-full rounded-xl border border-[#D1D5DB] bg-white py-2 pr-3.5 pl-11 font-mono text-sm font-bold text-[#111827] tabular-nums focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="wallet-desc-input"
+                  className="mb-1.5 block text-xs font-semibold text-[#374151]"
+                >
+                  Deskripsi / Catatan (Opsional)
+                </label>
+                <input
+                  id="wallet-desc-input"
+                  type="text"
+                  value={walletDesc}
+                  onChange={(e) => setWalletDesc(e.target.value)}
+                  placeholder="Contoh: Uang operasional harian di laci kasir"
+                  className="min-h-[44px] w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 text-sm font-medium text-[#111827] focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none"
+                />
+              </div>
+
+              {/* Color Presets */}
+              <div>
+                <span className="mb-2 block text-xs font-semibold text-[#374151]">
+                  Warna Dompet
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  {WALLET_COLOR_PRESETS.map((preset) => {
+                    const active = walletColor === preset.hex;
+                    return (
+                      <button
+                        key={preset.hex}
+                        type="button"
+                        onClick={() => setWalletColor(preset.hex)}
+                        className={`flex h-9 w-9 items-center justify-center rounded-xl transition-transform active:scale-95 ${
+                          active ? 'ring-2 ring-[#111827] ring-offset-2' : ''
+                        }`}
+                        style={{ backgroundColor: preset.hex }}
+                        title={preset.label}
+                        aria-label={`Pilih warna ${preset.label}`}
+                      >
+                        {active && <Check className="h-4 w-4 text-white" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Icon Presets */}
+              <div>
+                <span className="mb-2 block text-xs font-semibold text-[#374151]">
+                  Ikon Dompet
+                </span>
+                <div className="grid grid-cols-3 gap-2">
+                  {WALLET_ICON_OPTIONS.map((opt) => {
+                    const active = walletIcon === opt.key;
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => setWalletIcon(opt.key)}
+                        className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition-colors ${
+                          active
+                            ? 'border-[#0F766E] bg-[#F0FDFA] text-[#0F766E]'
+                            : 'border-[#E5E7EB] bg-white text-[#4B5563] hover:bg-[#F9FAFB]'
+                        }`}
+                      >
+                        {renderWalletIcon(opt.key, 'h-4 w-4')}
+                        <span>{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {walletFormError && (
+                <div
+                  role="alert"
+                  className="flex items-center gap-2 rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs font-semibold text-[#B91C1C]"
+                >
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{walletFormError}</span>
+                </div>
+              )}
+
+              <div className="flex gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setWalletModalOpen(false)}
+                  className="min-h-[44px] flex-1 rounded-xl border border-[#E5E7EB] bg-white px-4 text-sm font-semibold text-[#111827] hover:bg-[#F3F4F6]"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="min-h-[44px] flex-1 rounded-xl bg-[#0F766E] px-4 text-sm font-bold text-white hover:bg-[#115E59]"
+                >
+                  {editingWallet ? 'Simpan Perubahan' : 'Simpan Dompet'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Delete Wallet */}
+      <ConfirmDialog
+        open={deleteWalletTarget !== null}
+        title="Hapus Dompet?"
+        description={
+          deleteWalletTarget
+            ? deleteWalletMutationCount > 0
+              ? `Dompet "${deleteWalletTarget.name}" masih memiliki ${deleteWalletMutationCount} riwayat mutasi. Menghapus dompet ini juga akan menghapus seluruh mutasi di dalamnya secara permanen.`
+              : `Dompet "${deleteWalletTarget.name}" akan dihapus dari daftar dompet.`
+            : ''
+        }
+        confirmLabel="Ya, Hapus Dompet"
+        onCancel={() => setDeleteWalletTarget(null)}
+        onConfirm={() => {
+          if (deleteWalletTarget) {
+            onDeleteWallet(deleteWalletTarget.id);
+          }
+          setDeleteWalletTarget(null);
+        }}
+      />
+
+      {/* Proof Photo Lightbox Modal */}
+      {proofPreviewTrx && isSafeImageDataUrl(proofPreviewTrx.proofUrl) && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="proof-lightbox-title"
+          onClick={() => setProofPreviewTrx(null)}
+        >
+          <div
+            className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-[#E5E7EB] px-5 py-4">
+              <div className="min-w-0">
+                <h2
+                  id="proof-lightbox-title"
+                  className="font-display text-base font-bold text-[#111827]"
+                >
+                  Bukti{' '}
+                  {proofPreviewTrx.type === 'income' ? 'Pemasukan' : 'Pengeluaran'}
+                  {proofPreviewTrx.amount > 0
+                    ? ` · ${formatRupiah(proofPreviewTrx.amount)}`
+                    : ''}
+                </h2>
+                <p className="mt-0.5 truncate text-xs text-[#6B7280]">
+                  {proofPreviewTrx.date
+                    ? formatDateOnly(`${proofPreviewTrx.date}T00:00:00`)
+                    : 'Pratinjau'}
+                  {walletStatsMap.get(proofPreviewTrx.walletId)?.wallet?.name
+                    ? ` · ${walletStatsMap.get(proofPreviewTrx.walletId)?.wallet?.name}`
+                    : ''}
+                  {proofPreviewTrx.type === 'expense' && proofPreviewTrx.expenseCategory
+                    ? ` · ${proofPreviewTrx.expenseCategory}`
+                    : ''}
+                  {proofPreviewTrx.type === 'income' && proofPreviewTrx.incomeSource
+                    ? ` · ${proofPreviewTrx.incomeSource}`
+                    : ''}
+                </p>
+                {proofPreviewTrx.note && (
+                  <p className="mt-1 truncate text-xs font-medium text-[#374151]">
+                    {proofPreviewTrx.note}
+                  </p>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setProofPreviewTrx(null)}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[#6B7280] transition-colors hover:bg-[#F3F4F6] hover:text-[#111827]"
+                aria-label="Tutup pratinjau bukti"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="flex flex-1 items-center justify-center overflow-auto bg-[#111827] p-4">
+              <img
+                src={proofPreviewTrx.proofUrl}
+                alt="Foto bukti pembayaran atau transaksi"
+                className="max-h-[68vh] w-auto max-w-full rounded-lg object-contain shadow-lg"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E5E7EB] bg-[#F9FAFB] px-5 py-3">
+              <span className="text-[11px] font-medium text-[#6B7280]">
+                Ukuran file: {formatKilobytes(estimateDataUrlSizeBytes(proofPreviewTrx.proofUrl))}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleDownloadProof(proofPreviewTrx)}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#0F766E] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#115E59]"
+                >
+                  <Download className="h-4 w-4" />
+                  <span>Download Gambar</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setProofPreviewTrx(null)}
+                  className="inline-flex min-h-[38px] items-center rounded-lg border border-[#D1D5DB] bg-white px-3.5 text-xs font-semibold text-[#111827] transition-colors hover:bg-[#F3F4F6]"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Delete Mutation */}
+      <ConfirmDialog
+        open={deleteTrxTarget !== null}
+        title="Hapus Mutasi?"
+        description={
+          deleteTrxTarget
+            ? `Mutasi ${
+                deleteTrxTarget.type === 'income' ? 'Pemasukan' : 'Pengeluaran'
+              } sebesar ${formatRupiah(
+                deleteTrxTarget.amount
+              )} akan dihapus dan saldo dompet akan dihitung ulang secara otomatis.`
+            : ''
+        }
+        confirmLabel="Ya, Hapus Mutasi"
+        onCancel={() => setDeleteTrxTarget(null)}
+        onConfirm={() => {
+          if (deleteTrxTarget) {
+            onDeleteWalletTransaction(deleteTrxTarget.id);
+          }
+          setDeleteTrxTarget(null);
+        }}
+      />
+    </div>
+  );
+}

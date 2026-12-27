@@ -1,0 +1,1297 @@
+import { useEffect, useState, useCallback } from 'react';
+import {
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signOut as firebaseSignOut,
+  type User as FirebaseUser,
+} from 'firebase/auth';
+import {
+  Store,
+  UtensilsCrossed,
+  Wallet,
+  BarChart3,
+  Users,
+  LogOut,
+  AlertCircle,
+  Wifi,
+  WifiOff,
+  Loader2,
+  Copy,
+  Check,
+} from 'lucide-react';
+import {
+  AppTab,
+  CartItem,
+  CategoryItem,
+  ConnectionStatus,
+  EmployeeAttendance,
+  EmployeeItem,
+  EmployeeWageSettings,
+  MenuItem,
+  ThermalPaperSize,
+  Transaction,
+  UserProfile,
+  WalletItem,
+  WalletTransaction,
+} from './types';
+import {
+  loadCategories,
+  loadEmployeeAttendance,
+  loadEmployees,
+  loadEmployeeWages,
+  loadExpenseCategories,
+  loadMenu,
+  loadPaperSize,
+  loadQrisImage,
+  loadTransactions,
+  loadWallets,
+  loadWalletTransactions,
+  saveCategories,
+  saveEmployeeAttendance,
+  saveEmployees,
+  saveEmployeeWages,
+  saveExpenseCategories,
+  saveMenu,
+  savePaperSize,
+  saveQrisImage,
+  saveTransactions,
+  saveWallets,
+  saveWalletTransactions,
+  sortCategories,
+} from './utils/storage';
+import {
+  auth,
+  formatFirebaseErrorMessage,
+  testFirestoreConnection,
+} from './lib/firebase';
+import {
+  createTransactionDoc,
+  createWalletMutationDoc,
+  deleteAttendanceDoc,
+  deleteCategoryWithMenuMigration,
+  deleteEmployeeWithAttendance,
+  deleteMenuDoc,
+  deleteTransactionDoc,
+  deleteWalletMutationDoc,
+  deleteWalletWithMutations,
+  fetchUserProfile,
+  renameCategoryWithMenuSync,
+  renameEmployeeWithAttendanceSync,
+  reorderCategoriesBatch,
+  saveSettingsDoc,
+  seedSekopCatalogToFirestore,
+  subscribeAppSettings,
+  subscribeCategories,
+  subscribeEmployeeAttendance,
+  subscribeEmployees,
+  subscribeMenus,
+  subscribeTransactions,
+  subscribeUserProfile,
+  subscribeWalletMutations,
+  subscribeWallets,
+  updateMenuAvailabilityDoc,
+  upsertAttendanceDoc,
+  upsertCategoryDoc,
+  upsertEmployeeDoc,
+  upsertMenuDoc,
+  upsertWalletDoc,
+} from './lib/firestoreService';
+import {
+  DEFAULT_EMPLOYEE_WAGES,
+  DEFAULT_EXPENSE_CATEGORIES,
+} from './data/seed';
+import { generateId } from './utils/format';
+import { SekopLogo } from './components/SekopLogo';
+import { IntroGate } from './components/IntroGate';
+import { PosView } from './components/PosView';
+import { MenuManagerView } from './components/MenuManagerView';
+import { WalletView } from './components/WalletView';
+import { ReportView } from './components/ReportView';
+import { EmployeeView } from './components/EmployeeView';
+import { ReceiptModal } from './components/ReceiptModal';
+import { QrisSettingsModal } from './components/QrisSettingsModal';
+import firestoreRulesText from '../firestore.rules?raw';
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState<AppTab>('kasir');
+
+  // Firebase Auth & users/{uid} profile state
+  const [authLoading, setAuthLoading] = useState(true);
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+  const [profileMissing, setProfileMissing] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
+
+  // Connection status indicator (online / offline / connecting / error)
+  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>(() =>
+    typeof navigator !== 'undefined' && navigator.onLine ? 'connecting' : 'offline'
+  );
+  const [syncErrors, setSyncErrors] = useState<
+    Record<string, { message: string; isPermissionDenied: boolean }>
+  >({});
+  const [copiedUid, setCopiedUid] = useState(false);
+  const [copiedRules, setCopiedRules] = useState(false);
+
+  // Live Firestore-backed state initialized from local cache for seamless offline fallback
+  const [menuItems, setMenuItems] = useState<MenuItem[]>(() => loadMenu());
+  const [categories, setCategories] = useState<CategoryItem[]>(() => loadCategories());
+  const [transactions, setTransactions] = useState<Transaction[]>(() => loadTransactions());
+  const [wallets, setWallets] = useState<WalletItem[]>(() => loadWallets());
+  const [walletTransactions, setWalletTransactions] = useState<WalletTransaction[]>(() =>
+    loadWalletTransactions()
+  );
+  const [expenseCategories, setExpenseCategories] = useState<string[]>(() =>
+    loadExpenseCategories()
+  );
+  const [employees, setEmployees] = useState<EmployeeItem[]>(() => loadEmployees());
+  const [employeeAttendance, setEmployeeAttendance] = useState<EmployeeAttendance[]>(() =>
+    loadEmployeeAttendance()
+  );
+  const [employeeWages, setEmployeeWages] = useState<EmployeeWageSettings>(() =>
+    loadEmployeeWages()
+  );
+  const [qrisImage, setQrisImage] = useState<string | null>(() => loadQrisImage());
+  const [paperSize, setPaperSize] = useState<ThermalPaperSize>(() => loadPaperSize());
+
+  const [cart, setCart] = useState<CartItem[]>([]);
+  const [mobileCartOpen, setMobileCartOpen] = useState(false);
+  const [resetSignal, setResetSignal] = useState(0);
+
+  const [activeReceipt, setActiveReceipt] = useState<{
+    transaction: Transaction;
+    mode: 'checkout' | 'reprint';
+  } | null>(null);
+
+  const [qrisModalOpen, setQrisModalOpen] = useState(false);
+  const [seeding, setSeeding] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const showToast = useCallback((message: string) => {
+    setToast(message);
+    window.setTimeout(() => {
+      setToast((prev) => (prev === message ? null : prev));
+    }, 3000);
+  }, []);
+
+  const isOwnerRole = Boolean(userProfile && userProfile.isActive && userProfile.role === 'owner');
+  const isStaffActive = Boolean(
+    userProfile &&
+      userProfile.isActive &&
+      (userProfile.role === 'owner' || userProfile.role === 'kasir')
+  );
+
+  // Browser online/offline event listener + authenticated Firestore reachability test
+  useEffect(() => {
+    let mounted = true;
+    const checkOnline = async () => {
+      if (!navigator.onLine) {
+        if (mounted) setConnectionStatus('offline');
+        return;
+      }
+      if (!isStaffActive) {
+        if (mounted) setConnectionStatus('online');
+        return;
+      }
+      const reachable = await testFirestoreConnection();
+      if (mounted) {
+        setConnectionStatus(reachable ? 'online' : 'offline');
+      }
+    };
+
+    void checkOnline();
+
+    const handleOnline = () => {
+      setConnectionStatus('connecting');
+      void checkOnline();
+    };
+    const handleOffline = () => {
+      setConnectionStatus('offline');
+    };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      mounted = false;
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [isStaffActive]);
+
+  // Subscribe to Firebase Auth state
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setFirebaseUser(user);
+      setAuthLoading(false);
+      if (!user) {
+        setUserProfile(null);
+        setProfileMissing(false);
+        setProfileError(null);
+        setActiveTab('kasir');
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  // Subscribe to users/{uid} profile in Firestore when signed in
+  const uid = firebaseUser?.uid ?? null;
+  useEffect(() => {
+    if (!uid) return;
+    setProfileError(null);
+
+    const unsubscribe = subscribeUserProfile(
+      uid,
+      (result, fromCache) => {
+        if (!result.exists || !result.profile) {
+          setUserProfile(null);
+          setProfileMissing(true);
+          setProfileError(null);
+          setActiveTab('kasir');
+        } else {
+          setUserProfile(result.profile);
+          setProfileMissing(false);
+          setProfileError(null);
+          if (result.profile.role !== 'owner' || !result.profile.isActive) {
+            setActiveTab('kasir');
+          }
+        }
+        if (!fromCache && navigator.onLine) {
+          setConnectionStatus('online');
+        }
+      },
+      (error) => {
+        setUserProfile(null);
+        setProfileMissing(false);
+        setProfileError(formatFirebaseErrorMessage(error));
+        setConnectionStatus(navigator.onLine ? 'error' : 'offline');
+      }
+    );
+
+    return unsubscribe;
+  }, [uid]);
+
+  // Real-time Firestore listeners for shared staff collections (only when active profile exists)
+  useEffect(() => {
+    if (!uid || !isStaffActive) {
+      setSyncErrors({});
+      return;
+    }
+
+    const isPermissionError = (error: unknown): boolean => {
+      const code =
+        typeof error === 'object' && error !== null && 'code' in error
+          ? String((error as { code?: unknown }).code)
+          : '';
+      const msg = error instanceof Error ? error.message : String(error);
+      return code === 'permission-denied' || msg.includes('Missing or insufficient permissions');
+    };
+
+    const recordSyncError = (source: string, error: unknown) => {
+      const msg = formatFirebaseErrorMessage(error);
+      const denied = isPermissionError(error);
+      setSyncErrors((prev) => ({
+        ...prev,
+        [source]: { message: msg, isPermissionDenied: denied },
+      }));
+      if (!navigator.onLine) {
+        setConnectionStatus('offline');
+      }
+    };
+
+    const clearSyncError = (source: string, fromCache: boolean) => {
+      if (!fromCache) {
+        setSyncErrors((prev) => {
+          if (!(source in prev)) return prev;
+          const next = { ...prev };
+          delete next[source];
+          return next;
+        });
+      }
+      if (!navigator.onLine) {
+        setConnectionStatus('offline');
+      } else if (!fromCache) {
+        setConnectionStatus('online');
+      }
+    };
+
+    const unsubCategories = subscribeCategories({
+      onData: (items, fromCache) => {
+        setCategories(items);
+        saveCategories(items);
+        clearSyncError('categories', fromCache);
+      },
+      onError: (error) => recordSyncError('categories', error),
+    });
+
+    const unsubMenus = subscribeMenus({
+      onData: (items, fromCache) => {
+        setMenuItems(items);
+        saveMenu(items);
+        clearSyncError('menus', fromCache);
+      },
+      onError: (error) => recordSyncError('menus', error),
+    });
+
+    const unsubTransactions = subscribeTransactions({
+      onData: (items, fromCache) => {
+        setTransactions(items);
+        saveTransactions(items);
+        clearSyncError('transactions', fromCache);
+      },
+      onError: (error) => recordSyncError('transactions', error),
+    });
+
+    const unsubSettings = subscribeAppSettings(
+      (settings, fromCache) => {
+        if (settings) {
+          if (settings.paperSize === '58mm' || settings.paperSize === '80mm') {
+            setPaperSize(settings.paperSize);
+            savePaperSize(settings.paperSize);
+          }
+          if (settings.qrisImage !== undefined) {
+            const cleanQr =
+              typeof settings.qrisImage === 'string' && settings.qrisImage.startsWith('data:image/')
+                ? settings.qrisImage
+                : null;
+            setQrisImage(cleanQr);
+            saveQrisImage(cleanQr);
+          }
+          if (
+            Array.isArray(settings.expenseCategories) &&
+            settings.expenseCategories.length > 0
+          ) {
+            setExpenseCategories(settings.expenseCategories);
+            saveExpenseCategories(settings.expenseCategories);
+          }
+          if (settings.employeeWages) {
+            const w: EmployeeWageSettings = {
+              dailyWage:
+                typeof settings.employeeWages.dailyWage === 'number' &&
+                settings.employeeWages.dailyWage >= 0
+                  ? settings.employeeWages.dailyWage
+                  : DEFAULT_EMPLOYEE_WAGES.dailyWage,
+              mealAllowance:
+                typeof settings.employeeWages.mealAllowance === 'number' &&
+                settings.employeeWages.mealAllowance >= 0
+                  ? settings.employeeWages.mealAllowance
+                  : DEFAULT_EMPLOYEE_WAGES.mealAllowance,
+              defaultIncentive:
+                typeof settings.employeeWages.defaultIncentive === 'number' &&
+                settings.employeeWages.defaultIncentive >= 0
+                  ? settings.employeeWages.defaultIncentive
+                  : DEFAULT_EMPLOYEE_WAGES.defaultIncentive,
+            };
+            setEmployeeWages(w);
+            saveEmployeeWages(w);
+          }
+        }
+        clearSyncError('settings/app', fromCache);
+      },
+      (error) => recordSyncError('settings/app', error)
+    );
+
+    return () => {
+      unsubCategories();
+      unsubMenus();
+      unsubTransactions();
+      unsubSettings();
+    };
+  }, [uid, isStaffActive]);
+
+  // Real-time Firestore listeners for Owner-only collections (wallets, mutations, employees, attendance)
+  useEffect(() => {
+    if (!uid || !isOwnerRole) return;
+
+    const isPermissionError = (error: unknown): boolean => {
+      const code =
+        typeof error === 'object' && error !== null && 'code' in error
+          ? String((error as { code?: unknown }).code)
+          : '';
+      const msg = error instanceof Error ? error.message : String(error);
+      return code === 'permission-denied' || msg.includes('Missing or insufficient permissions');
+    };
+
+    const recordSyncError = (source: string, error: unknown) => {
+      const msg = formatFirebaseErrorMessage(error);
+      const denied = isPermissionError(error);
+      setSyncErrors((prev) => ({
+        ...prev,
+        [source]: { message: msg, isPermissionDenied: denied },
+      }));
+      if (!navigator.onLine) {
+        setConnectionStatus('offline');
+      }
+    };
+
+    const clearSyncError = (source: string, fromCache: boolean) => {
+      if (!fromCache) {
+        setSyncErrors((prev) => {
+          if (!(source in prev)) return prev;
+          const next = { ...prev };
+          delete next[source];
+          return next;
+        });
+      }
+    };
+
+    const unsubWallets = subscribeWallets({
+      onData: (items, fromCache) => {
+        setWallets(items);
+        saveWallets(items);
+        clearSyncError('wallets', fromCache);
+      },
+      onError: (error) => recordSyncError('wallets', error),
+    });
+
+    const unsubMutations = subscribeWalletMutations({
+      onData: (items, fromCache) => {
+        setWalletTransactions(items);
+        saveWalletTransactions(items);
+        clearSyncError('walletMutations', fromCache);
+      },
+      onError: (error) => recordSyncError('walletMutations', error),
+    });
+
+    const unsubEmployees = subscribeEmployees({
+      onData: (items, fromCache) => {
+        setEmployees(items);
+        saveEmployees(items);
+        clearSyncError('employees', fromCache);
+      },
+      onError: (error) => recordSyncError('employees', error),
+    });
+
+    const unsubAttendance = subscribeEmployeeAttendance({
+      onData: (items, fromCache) => {
+        setEmployeeAttendance(items);
+        saveEmployeeAttendance(items);
+        clearSyncError('employeeAttendance', fromCache);
+      },
+      onError: (error) => recordSyncError('employeeAttendance', error),
+    });
+
+    return () => {
+      unsubWallets();
+      unsubMutations();
+      unsubEmployees();
+      unsubAttendance();
+    };
+  }, [uid, isOwnerRole]);
+
+  // Auth handlers
+  const handleSignInEmail = async (email: string, password: string) => {
+    try {
+      await signInWithEmailAndPassword(auth, email, password);
+    } catch (error) {
+      throw new Error(formatFirebaseErrorMessage(error));
+    }
+  };
+
+  const handleSignOut = async () => {
+    try {
+      await firebaseSignOut(auth);
+    } catch (error) {
+      showToast(formatFirebaseErrorMessage(error));
+    }
+    setActiveTab('kasir');
+    setCart([]);
+    setMobileCartOpen(false);
+    setQrisModalOpen(false);
+    setSyncErrors({});
+  };
+
+  const handleRetryProfile = async () => {
+    if (!firebaseUser) return;
+    try {
+      const result = await fetchUserProfile(firebaseUser.uid);
+      if (!result.exists || !result.profile) {
+        setUserProfile(null);
+        setProfileMissing(true);
+        setProfileError(null);
+      } else {
+        setUserProfile(result.profile);
+        setProfileMissing(false);
+        setProfileError(null);
+        showToast('Profil akun berhasil dimuat!');
+      }
+    } catch (error) {
+      setProfileError(formatFirebaseErrorMessage(error));
+    }
+  };
+
+  // Helper to guard Owner-only writes
+  const ensureOwnerWritable = (): boolean => {
+    if (!isOwnerRole) {
+      showToast('Aksi ini hanya dapat dilakukan oleh akun Owner.');
+      return false;
+    }
+    return true;
+  };
+
+  // Cart handlers (local UI state)
+  const handleAddToCart = (item: MenuItem) => {
+    if (!item.available) return;
+    setCart((prev) => {
+      const existing = prev.find((c) => c.menuId === item.id);
+      if (existing) {
+        return prev.map((c) => (c.menuId === item.id ? { ...c, qty: c.qty + 1 } : c));
+      }
+      return [
+        ...prev,
+        {
+          menuId: item.id,
+          name: item.name,
+          category: item.category,
+          price: item.price,
+          qty: 1,
+        },
+      ];
+    });
+  };
+
+  const handleUpdateQty = (menuId: string, delta: number) => {
+    setCart((prev) =>
+      prev
+        .map((c) => (c.menuId === menuId ? { ...c, qty: c.qty + delta } : c))
+        .filter((c) => c.qty > 0)
+    );
+  };
+
+  const handleRemoveFromCart = (menuId: string) => {
+    setCart((prev) => prev.filter((c) => c.menuId !== menuId));
+  };
+
+  const handleClearCart = () => {
+    setCart([]);
+  };
+
+  // Transactions (Kasir & Owner can create; Owner only can delete)
+  const handleCompleteTransaction = (transaction: Transaction) => {
+    setTransactions((prev) => {
+      const next = [transaction, ...prev];
+      saveTransactions(next);
+      return next;
+    });
+    setActiveReceipt({ transaction, mode: 'checkout' });
+
+    void createTransactionDoc(transaction).catch((error) => {
+      showToast(`Gagal sinkronisasi transaksi: ${formatFirebaseErrorMessage(error)}`);
+    });
+  };
+
+  const handleNewOrder = () => {
+    setActiveReceipt(null);
+    setCart([]);
+    setResetSignal((n) => n + 1);
+  };
+
+  const handleDeleteTransaction = (id: string) => {
+    if (!ensureOwnerWritable()) return;
+    setTransactions((prev) => prev.filter((t) => t.id !== id));
+    void deleteTransactionDoc(id)
+      .then(() => showToast('Transaksi dihapus dari Firestore'))
+      .catch((error) => showToast(formatFirebaseErrorMessage(error)));
+  };
+
+  // Menu CRUD handlers (Owner only -> Firestore)
+  const handleAddMenu = (item: MenuItem) => {
+    if (!ensureOwnerWritable()) return;
+    void upsertMenuDoc(item)
+      .then(() => showToast(`Menu "${item.name}" ditambahkan`))
+      .catch((error) => showToast(formatFirebaseErrorMessage(error)));
+  };
+
+  const handleUpdateMenu = (updated: MenuItem) => {
+    if (!ensureOwnerWritable()) return;
+    setCart((prev) =>
+      prev
+        .map((c) =>
+          c.menuId === updated.id
+            ? {
+                ...c,
+                name: updated.name,
+                category: updated.category,
+                price: updated.price,
+              }
+            : c
+        )
+        .filter((c) => (updated.id === c.menuId ? updated.available : true))
+    );
+    void upsertMenuDoc(updated)
+      .then(() => showToast(`Menu "${updated.name}" diperbarui`))
+      .catch((error) => showToast(formatFirebaseErrorMessage(error)));
+  };
+
+  const handleDeleteMenu = (id: string) => {
+    if (!ensureOwnerWritable()) return;
+    const target = menuItems.find((m) => m.id === id);
+    setCart((prev) => prev.filter((c) => c.menuId !== id));
+    void deleteMenuDoc(id)
+      .then(() => {
+        if (target) showToast(`Menu "${target.name}" dihapus`);
+      })
+      .catch((error) => showToast(formatFirebaseErrorMessage(error)));
+  };
+
+  const handleToggleAvailability = (id: string) => {
+    if (!ensureOwnerWritable()) return;
+    const target = menuItems.find((m) => m.id === id);
+    if (!target) return;
+    const nextAvailable = !target.available;
+    if (!nextAvailable) {
+      setCart((curr) => curr.filter((c) => c.menuId !== id));
+    }
+    void updateMenuAvailabilityDoc(id, nextAvailable).catch((error) =>
+      showToast(formatFirebaseErrorMessage(error))
+    );
+  };
+
+  // Category CRUD handlers (Owner only -> Firestore batch sync)
+  const handleAddCategory = (category: CategoryItem) => {
+    if (!ensureOwnerWritable()) return;
+    void upsertCategoryDoc(category)
+      .then(() => showToast(`Kategori "${category.name}" ditambahkan`))
+      .catch((error) => showToast(formatFirebaseErrorMessage(error)));
+  };
+
+  const handleUpdateCategory = (oldName: string, updated: CategoryItem) => {
+    if (!ensureOwnerWritable()) return;
+    if (oldName !== updated.name) {
+      setCart((prev) =>
+        prev.map((c) => (c.category === oldName ? { ...c, category: updated.name } : c))
+      );
+    }
+    void renameCategoryWithMenuSync(oldName, updated)
+      .then(() => showToast(`Kategori "${updated.name}" diperbarui`))
+      .catch((error) => showToast(formatFirebaseErrorMessage(error)));
+  };
+
+  const handleDeleteCategory = (target: CategoryItem, migrateToCategoryName?: string) => {
+    if (!ensureOwnerWritable()) return;
+    const fallbackName = migrateToCategoryName?.trim();
+    if (fallbackName) {
+      setCart((prev) =>
+        prev.map((c) => (c.category === target.name ? { ...c, category: fallbackName } : c))
+      );
+    }
+
+    const needsNewFallbackCat =
+      fallbackName &&
+      !categories.some(
+        (c) => c.id !== target.id && c.name.toLowerCase() === fallbackName.toLowerCase()
+      );
+    const newFallbackCategory: CategoryItem | undefined = needsNewFallbackCat
+      ? {
+          id: generateId('cat'),
+          name: fallbackName,
+          color: '#334155',
+          sortOrder: categories.length,
+          createdAt: new Date().toISOString(),
+        }
+      : undefined;
+
+    void deleteCategoryWithMenuMigration(target, fallbackName, newFallbackCategory)
+      .then(() =>
+        showToast(
+          fallbackName
+            ? `Kategori "${target.name}" dihapus & menu dipindah ke "${fallbackName}"`
+            : `Kategori "${target.name}" dihapus`
+        )
+      )
+      .catch((error) => showToast(formatFirebaseErrorMessage(error)));
+  };
+
+  const handleSwapCategoryOrder = (categoryId: string, direction: 'up' | 'down') => {
+    if (!ensureOwnerWritable()) return;
+    const ordered = sortCategories(categories);
+    const idx = ordered.findIndex((c) => c.id === categoryId);
+    if (idx === -1) return;
+    const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+    if (swapIdx < 0 || swapIdx >= ordered.length) return;
+    const copy = [...ordered];
+    const temp = copy[idx];
+    copy[idx] = copy[swapIdx];
+    copy[swapIdx] = temp;
+    const reindexed = copy.map((item, i) => ({ ...item, sortOrder: i + 1 }));
+    setCategories(reindexed);
+    void reorderCategoriesBatch(reindexed).catch((error) =>
+      showToast(formatFirebaseErrorMessage(error))
+    );
+  };
+
+  // Explicit Owner-only Seed Data Menu Sekop action
+  const handleSeedSekopData = async () => {
+    if (!ensureOwnerWritable()) return;
+    setSeeding(true);
+    try {
+      const res = await seedSekopCatalogToFirestore(uid ?? undefined);
+      const parts: string[] = [];
+      if (res.categoriesAdded > 0) parts.push(`${res.categoriesAdded} kategori`);
+      if (res.menusAdded > 0) parts.push(`${res.menusAdded} menu`);
+      if (res.walletsAdded > 0) parts.push(`${res.walletsAdded} dompet`);
+      if (parts.length > 0) {
+        showToast(`Berhasil mengisi ${parts.join(', ')} ke Firestore!`);
+      } else {
+        showToast('Data sudah tersedia di Firestore (tidak ada yang ditimpa).');
+      }
+    } catch (error) {
+      showToast(formatFirebaseErrorMessage(error));
+    } finally {
+      setSeeding(false);
+    }
+  };
+
+  // Wallet CRUD handlers (Owner only -> Firestore)
+  const handleAddWallet = (wallet: WalletItem) => {
+    if (!ensureOwnerWritable()) return;
+    void upsertWalletDoc(wallet)
+      .then(() => showToast(`Dompet "${wallet.name}" ditambahkan`))
+      .catch((error) => showToast(formatFirebaseErrorMessage(error)));
+  };
+
+  const handleUpdateWallet = (updated: WalletItem) => {
+    if (!ensureOwnerWritable()) return;
+    void upsertWalletDoc(updated)
+      .then(() => showToast(`Dompet "${updated.name}" diperbarui`))
+      .catch((error) => showToast(formatFirebaseErrorMessage(error)));
+  };
+
+  const handleDeleteWallet = (walletId: string) => {
+    if (!ensureOwnerWritable()) return;
+    const target = wallets.find((w) => w.id === walletId);
+    void deleteWalletWithMutations(walletId)
+      .then(() => {
+        if (target) showToast(`Dompet "${target.name}" dihapus`);
+      })
+      .catch((error) => showToast(formatFirebaseErrorMessage(error)));
+  };
+
+  const handleAddWalletTransaction = (trx: WalletTransaction) => {
+    if (!ensureOwnerWritable()) return;
+    void createWalletMutationDoc(trx)
+      .then(() =>
+        showToast(
+          trx.type === 'income'
+            ? 'Pemasukan berhasil dicatat ke Firestore'
+            : 'Pengeluaran berhasil dicatat ke Firestore'
+        )
+      )
+      .catch((error) => showToast(formatFirebaseErrorMessage(error)));
+  };
+
+  const handleDeleteWalletTransaction = (trxId: string) => {
+    if (!ensureOwnerWritable()) return;
+    void deleteWalletMutationDoc(trxId)
+      .then(() => showToast('Mutasi dihapus & saldo diperbarui'))
+      .catch((error) => showToast(formatFirebaseErrorMessage(error)));
+  };
+
+  const handleAddExpenseCategory = (category: string) => {
+    if (!ensureOwnerWritable()) return;
+    const base = expenseCategories.length > 0 ? expenseCategories : DEFAULT_EXPENSE_CATEGORIES;
+    if (base.some((c) => c.toLowerCase() === category.toLowerCase())) return;
+    const next = [...base, category];
+    setExpenseCategories(next);
+    saveExpenseCategories(next);
+    void saveSettingsDoc({ expenseCategories: next }, uid ?? undefined)
+      .then(() => showToast(`Kategori pengeluaran "${category}" ditambahkan`))
+      .catch((error) => showToast(formatFirebaseErrorMessage(error)));
+  };
+
+  // Employee & Attendance CRUD handlers (Owner only -> Firestore + local cache)
+  const handleAddEmployee = (employee: EmployeeItem) => {
+    if (!ensureOwnerWritable()) return;
+    setEmployees((prev) => {
+      const next = [...prev, employee].sort((a, b) => a.name.localeCompare(b.name, 'id'));
+      saveEmployees(next);
+      return next;
+    });
+    void upsertEmployeeDoc(employee)
+      .then(() => showToast(`Karyawan "${employee.name}" ditambahkan`))
+      .catch((error) => showToast(formatFirebaseErrorMessage(error)));
+  };
+
+  const handleUpdateEmployee = (oldName: string, updated: EmployeeItem) => {
+    if (!ensureOwnerWritable()) return;
+    setEmployees((prev) => {
+      const next = prev
+        .map((e) => (e.id === updated.id ? updated : e))
+        .sort((a, b) => a.name.localeCompare(b.name, 'id'));
+      saveEmployees(next);
+      return next;
+    });
+    if (oldName !== updated.name) {
+      setEmployeeAttendance((prev) => {
+        const next = prev.map((r) =>
+          r.employeeId === updated.id ? { ...r, employeeName: updated.name } : r
+        );
+        saveEmployeeAttendance(next);
+        return next;
+      });
+    }
+    void renameEmployeeWithAttendanceSync(oldName, updated)
+      .then(() => showToast(`Data karyawan "${updated.name}" diperbarui`))
+      .catch((error) => showToast(formatFirebaseErrorMessage(error)));
+  };
+
+  const handleDeleteEmployee = (employeeId: string) => {
+    if (!ensureOwnerWritable()) return;
+    const target = employees.find((e) => e.id === employeeId);
+    setEmployees((prev) => {
+      const next = prev.filter((e) => e.id !== employeeId);
+      saveEmployees(next);
+      return next;
+    });
+    setEmployeeAttendance((prev) => {
+      const next = prev.filter((r) => r.employeeId !== employeeId);
+      saveEmployeeAttendance(next);
+      return next;
+    });
+    void deleteEmployeeWithAttendance(employeeId)
+      .then(() => {
+        if (target) showToast(`Karyawan "${target.name}" dihapus`);
+      })
+      .catch((error) => showToast(formatFirebaseErrorMessage(error)));
+  };
+
+  const handleSaveWageSettings = (nextWages: EmployeeWageSettings) => {
+    if (!ensureOwnerWritable()) return;
+    setEmployeeWages(nextWages);
+    saveEmployeeWages(nextWages);
+    void saveSettingsDoc({ employeeWages: nextWages }, uid ?? undefined)
+      .then(() => showToast('Pengaturan upah default disimpan'))
+      .catch((error) => showToast(formatFirebaseErrorMessage(error)));
+  };
+
+  const handleSaveAttendance = (record: EmployeeAttendance) => {
+    if (!ensureOwnerWritable()) return;
+    setEmployeeAttendance((prev) => {
+      const exists = prev.some((r) => r.id === record.id);
+      const next = exists
+        ? prev.map((r) => (r.id === record.id ? record : r))
+        : [record, ...prev];
+      saveEmployeeAttendance(next);
+      return next;
+    });
+    void upsertAttendanceDoc(record)
+      .then(() => showToast(`Catatan kehadiran "${record.employeeName}" disimpan`))
+      .catch((error) => showToast(formatFirebaseErrorMessage(error)));
+  };
+
+  const handleDeleteAttendance = (recordId: string) => {
+    if (!ensureOwnerWritable()) return;
+    setEmployeeAttendance((prev) => {
+      const next = prev.filter((r) => r.id !== recordId);
+      saveEmployeeAttendance(next);
+      return next;
+    });
+    void deleteAttendanceDoc(recordId)
+      .then(() => showToast('Catatan kehadiran dihapus'))
+      .catch((error) => showToast(formatFirebaseErrorMessage(error)));
+  };
+
+  // Settings handlers (Paper Size & QRIS)
+  const handleChangePaperSize = (size: ThermalPaperSize) => {
+    setPaperSize(size);
+    savePaperSize(size);
+    if (isOwnerRole) {
+      void saveSettingsDoc({ paperSize: size }, uid ?? undefined).catch(() => {
+        // Silent fallback to local cache for non-critical preference
+      });
+    }
+  };
+
+  const handleRequestOpenQrisSettings = () => {
+    if (!isOwnerRole) {
+      showToast('Pengaturan QRIS khusus akun Owner.');
+      return;
+    }
+    setQrisModalOpen(true);
+  };
+
+  const handleSaveQris = (dataUrl: string | null) => {
+    if (!ensureOwnerWritable()) return;
+    setQrisImage(dataUrl);
+    saveQrisImage(dataUrl);
+    void saveSettingsDoc({ qrisImage: dataUrl }, uid ?? undefined)
+      .then(() =>
+        showToast(dataUrl ? 'Gambar QRIS disimpan ke Firestore' : 'QRIS direset ke default')
+      )
+      .catch((error) => showToast(formatFirebaseErrorMessage(error)));
+  };
+
+  // First screen gate: single-step Firebase Auth Email/Password + users/{uid} role check
+  if (!firebaseUser || !isStaffActive) {
+    return (
+      <IntroGate
+        authLoading={authLoading}
+        firebaseUser={firebaseUser ? { uid: firebaseUser.uid, email: firebaseUser.email } : null}
+        profileMissing={profileMissing}
+        profileError={profileError}
+        userProfile={userProfile}
+        onSignInEmail={handleSignInEmail}
+        onSignOut={handleSignOut}
+        onRetryProfile={handleRetryProfile}
+      />
+    );
+  }
+
+  const navItems: { id: AppTab; label: string }[] = isOwnerRole
+    ? [
+        { id: 'kasir', label: 'Kasir' },
+        { id: 'menu', label: 'Kelola Menu' },
+        { id: 'dompet', label: 'Dompet' },
+        { id: 'laporan', label: 'Laporan' },
+        { id: 'karyawan', label: 'Karyawan' },
+      ]
+    : [{ id: 'kasir', label: 'Kasir' }];
+
+  const syncErrorEntries = Object.entries(syncErrors);
+  const permissionDeniedCollections = syncErrorEntries
+    .filter(([, entry]) => entry.isPermissionDenied)
+    .map(([source]) => source);
+  const effectiveConnectionStatus: ConnectionStatus =
+    connectionStatus === 'offline'
+      ? 'offline'
+      : syncErrorEntries.length > 0
+        ? 'error'
+        : connectionStatus;
+  const lastSyncError =
+    permissionDeniedCollections.length > 0
+      ? isOwnerRole
+        ? `Izin Firestore ditolak (${permissionDeniedCollections.join(', ')}). Klik "Salin Rules", lalu tempel & Publish di Firebase Console (sekop-f4079 → Firestore Database → Rules).`
+        : `Izin Firestore ditolak (${permissionDeniedCollections.join(', ')}). Minta Owner mempublikasikan Firestore Rules terbaru di Firebase Console (sekop-f4079).`
+      : syncErrorEntries[0]?.[1]?.message ?? null;
+
+  const handleCopyUid = async () => {
+    try {
+      await navigator.clipboard.writeText(firebaseUser.uid);
+      setCopiedUid(true);
+      window.setTimeout(() => setCopiedUid(false), 2000);
+    } catch {
+      showToast(`UID: ${firebaseUser.uid}`);
+    }
+  };
+
+  const handleCopyRules = async () => {
+    try {
+      await navigator.clipboard.writeText(firestoreRulesText);
+      setCopiedRules(true);
+      showToast('Isi firestore.rules disalin! Tempel & Publish di Firebase Console.');
+      window.setTimeout(() => setCopiedRules(false), 2500);
+    } catch {
+      showToast('Gagal menyalin otomatis. Salin dari file firestore.rules.');
+    }
+  };
+
+  const statusMeta =
+    effectiveConnectionStatus === 'online'
+      ? {
+          label: 'Online',
+          cls: 'border-[#CCFBF1] bg-[#F0FDFA] text-[#0F766E]',
+          icon: <Wifi className="h-3.5 w-3.5" />,
+        }
+      : effectiveConnectionStatus === 'connecting'
+        ? {
+            label: 'Sinkron...',
+            cls: 'border-[#E5E7EB] bg-[#F9FAFB] text-[#4B5563]',
+            icon: <Loader2 className="h-3.5 w-3.5 animate-spin" />,
+          }
+        : effectiveConnectionStatus === 'error'
+          ? {
+              label: 'Error Sync',
+              cls: 'border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]',
+              icon: <AlertCircle className="h-3.5 w-3.5" />,
+            }
+          : {
+              label: 'Offline',
+              cls: 'border-[#FDE68A] bg-[#FEF3C7] text-[#B45309]',
+              icon: <WifiOff className="h-3.5 w-3.5" />,
+            };
+
+  return (
+    <div className="flex min-h-screen flex-col bg-[#F6F7F8] text-[#111827]">
+      {/* Sticky Top Header (3-zone contract) */}
+      <header className="sticky top-0 z-40 h-[61px] border-b border-[#E5E7EB] bg-white/95 backdrop-blur-sm print:hidden">
+        <div className="mx-auto flex h-full w-full max-w-[1440px] items-center justify-between gap-4 px-4 sm:gap-8 sm:px-6">
+          {/* Zone 1: Single-line Brand */}
+          <button
+            type="button"
+            onClick={() => setActiveTab('kasir')}
+            className="flex shrink-0 items-center gap-2.5 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0F766E]"
+          >
+            <SekopLogo className="h-8 w-8 shrink-0" />
+            <span className="font-display text-xl font-bold tracking-tight text-[#111827]">
+              Sekop
+            </span>
+          </button>
+
+          {/* Zone 2: Primary navigation tabs (desktop) */}
+          <nav className="hidden items-center gap-7 md:flex" aria-label="Navigasi utama">
+            {navItems.map((item) => {
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`relative flex h-[61px] shrink-0 items-center gap-1.5 whitespace-nowrap px-1 text-sm font-semibold transition-colors ${
+                    isActive
+                      ? 'text-[#0F766E]'
+                      : 'text-[#4B5563] hover:text-[#111827]'
+                  }`}
+                >
+                  <span>{item.label}</span>
+                  {isActive && (
+                    <span
+                      className="absolute right-0 bottom-0 left-0 h-[2px] bg-[#0F766E]"
+                      aria-hidden="true"
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Zone 3: Connection status indicator + Logout button */}
+          <div className="flex shrink-0 items-center gap-2">
+            <span
+              className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-semibold whitespace-nowrap ${statusMeta.cls}`}
+              title={lastSyncError || `Role aktif: ${userProfile?.role ?? '-'}`}
+            >
+              {statusMeta.icon}
+              <span className="hidden sm:inline">{statusMeta.label}</span>
+            </span>
+
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#E5E7EB] bg-white px-3 text-xs font-semibold text-[#111827] transition-colors hover:bg-[#F3F4F6] active:scale-[0.98]"
+              title={`Logout (${userProfile?.email ?? ''} · ${userProfile?.role ?? '-'})`}
+            >
+              <LogOut className="h-3.5 w-3.5 text-[#4B5563]" />
+              <span className="hidden sm:inline">Logout</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Offline / Sync Warning Strip (only when offline or Firestore error) */}
+      {(effectiveConnectionStatus === 'offline' || effectiveConnectionStatus === 'error') && (
+        <div
+          role="status"
+          className={`border-b px-4 py-2 text-xs font-semibold print:hidden ${
+            effectiveConnectionStatus === 'error'
+              ? 'border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]'
+              : 'border-[#FDE68A] bg-[#FEF3C7] text-[#92400E]'
+          }`}
+        >
+          <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-center gap-2 text-center">
+            <span>
+              {effectiveConnectionStatus === 'offline'
+                ? 'Mode Offline: Menampilkan data cache perangkat. Perubahan akan tersinkronisasi saat koneksi kembali.'
+                : lastSyncError ||
+                  'Terjadi kendala sinkronisasi Firestore. Menampilkan data cache sementara.'}
+            </span>
+            {effectiveConnectionStatus === 'error' &&
+              permissionDeniedCollections.length > 0 &&
+              isOwnerRole && (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyRules()}
+                    className="inline-flex min-h-[26px] items-center gap-1 rounded-md border border-[#B91C1C] bg-[#B91C1C] px-2.5 text-[11px] font-semibold text-white transition-colors hover:bg-[#991B1B]"
+                  >
+                    {copiedRules ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                    <span>{copiedRules ? 'Rules Disalin' : 'Salin Rules'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyUid()}
+                    className="inline-flex min-h-[26px] items-center gap-1 rounded-md border border-[#FCA5A5] bg-white px-2 text-[11px] font-semibold text-[#B91C1C] transition-colors hover:bg-[#FEE2E2]"
+                  >
+                    {copiedUid ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                    <span>{copiedUid ? 'UID Disalin' : 'Salin UID'}</span>
+                  </button>
+                </div>
+              )}
+          </div>
+        </div>
+      )}
+
+      {/* Main Content */}
+      <main className="flex flex-1 flex-col">
+        {activeTab === 'kasir' && (
+          <PosView
+            menuItems={menuItems}
+            categories={categories}
+            cart={cart}
+            qrisImage={qrisImage}
+            onAddToCart={handleAddToCart}
+            onUpdateQty={handleUpdateQty}
+            onRemoveFromCart={handleRemoveFromCart}
+            onClearCart={handleClearCart}
+            onCompleteTransaction={handleCompleteTransaction}
+            onOpenQrisSettings={handleRequestOpenQrisSettings}
+            mobileCartOpen={mobileCartOpen}
+            setMobileCartOpen={setMobileCartOpen}
+            resetSignal={resetSignal}
+          />
+        )}
+
+        {activeTab === 'menu' && (
+          <MenuManagerView
+            menuItems={menuItems}
+            categories={categories}
+            userProfile={userProfile}
+            onAddMenu={handleAddMenu}
+            onUpdateMenu={handleUpdateMenu}
+            onDeleteMenu={handleDeleteMenu}
+            onToggleAvailability={handleToggleAvailability}
+            onAddCategory={handleAddCategory}
+            onUpdateCategory={handleUpdateCategory}
+            onDeleteCategory={handleDeleteCategory}
+            onSwapCategoryOrder={handleSwapCategoryOrder}
+            onSeedSekopData={handleSeedSekopData}
+            seeding={seeding}
+          />
+        )}
+
+        {activeTab === 'dompet' && (
+          <WalletView
+            wallets={wallets}
+            walletTransactions={walletTransactions}
+            expenseCategories={expenseCategories}
+            userProfile={userProfile}
+            onAddWallet={handleAddWallet}
+            onUpdateWallet={handleUpdateWallet}
+            onDeleteWallet={handleDeleteWallet}
+            onAddWalletTransaction={handleAddWalletTransaction}
+            onDeleteWalletTransaction={handleDeleteWalletTransaction}
+            onAddExpenseCategory={handleAddExpenseCategory}
+          />
+        )}
+
+        {activeTab === 'laporan' && (
+          <ReportView
+            transactions={transactions}
+            userProfile={userProfile}
+            onOpenQrisSettings={() => setQrisModalOpen(true)}
+            onReprintTransaction={(trx) =>
+              setActiveReceipt({ transaction: trx, mode: 'reprint' })
+            }
+            onDeleteTransaction={handleDeleteTransaction}
+          />
+        )}
+
+        {activeTab === 'karyawan' && (
+          <EmployeeView
+            employees={employees}
+            attendanceRecords={employeeAttendance}
+            wageSettings={employeeWages}
+            userProfile={userProfile}
+            onAddEmployee={handleAddEmployee}
+            onUpdateEmployee={handleUpdateEmployee}
+            onDeleteEmployee={handleDeleteEmployee}
+            onSaveWageSettings={handleSaveWageSettings}
+            onSaveAttendance={handleSaveAttendance}
+            onDeleteAttendance={handleDeleteAttendance}
+          />
+        )}
+      </main>
+
+      {/* Mobile Bottom Navigation Bar (only needed for Owner who has multiple tabs) */}
+      {isOwnerRole && (
+        <nav
+          className="fixed right-0 bottom-0 left-0 z-40 border-t border-[#E5E7EB] bg-white/95 backdrop-blur-sm md:hidden print:hidden"
+          aria-label="Navigasi seluler"
+        >
+          <div className="grid h-16 grid-cols-5 items-center">
+            <button
+              type="button"
+              onClick={() => setActiveTab('kasir')}
+              className={`flex h-full flex-col items-center justify-center gap-1 transition-colors ${
+                activeTab === 'kasir' ? 'text-[#0F766E]' : 'text-[#6B7280]'
+              }`}
+            >
+              <Store className="h-5 w-5" />
+              <span className="text-[10px] font-semibold">Kasir</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('menu')}
+              className={`flex h-full flex-col items-center justify-center gap-1 transition-colors ${
+                activeTab === 'menu' ? 'text-[#0F766E]' : 'text-[#6B7280]'
+              }`}
+            >
+              <UtensilsCrossed className="h-5 w-5" />
+              <span className="text-[10px] font-semibold">Menu</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('dompet')}
+              className={`flex h-full flex-col items-center justify-center gap-1 transition-colors ${
+                activeTab === 'dompet' ? 'text-[#0F766E]' : 'text-[#6B7280]'
+              }`}
+            >
+              <Wallet className="h-5 w-5" />
+              <span className="text-[10px] font-semibold">Dompet</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('laporan')}
+              className={`flex h-full flex-col items-center justify-center gap-1 transition-colors ${
+                activeTab === 'laporan' ? 'text-[#0F766E]' : 'text-[#6B7280]'
+              }`}
+            >
+              <BarChart3 className="h-5 w-5" />
+              <span className="text-[10px] font-semibold">Laporan</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('karyawan')}
+              className={`flex h-full flex-col items-center justify-center gap-1 transition-colors ${
+                activeTab === 'karyawan' ? 'text-[#0F766E]' : 'text-[#6B7280]'
+              }`}
+            >
+              <Users className="h-5 w-5" />
+              <span className="text-[10px] font-semibold">Karyawan</span>
+            </button>
+          </div>
+        </nav>
+      )}
+
+      {/* Receipt Print Modal */}
+      <ReceiptModal
+        transaction={activeReceipt?.transaction ?? null}
+        mode={activeReceipt?.mode ?? 'checkout'}
+        paperSize={paperSize}
+        onChangePaperSize={handleChangePaperSize}
+        onClose={() => setActiveReceipt(null)}
+        onNewOrder={handleNewOrder}
+      />
+
+      {/* Owner QRIS Upload/Settings Modal */}
+      <QrisSettingsModal
+        open={qrisModalOpen}
+        qrisImage={qrisImage}
+        onSaveQris={handleSaveQris}
+        onClose={() => setQrisModalOpen(false)}
+      />
+
+      {/* Lightweight Toast Notification */}
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-xl bg-[#111827] px-4 py-2.5 text-center text-xs font-semibold text-white shadow-lg md:bottom-6 print:hidden"
+        >
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

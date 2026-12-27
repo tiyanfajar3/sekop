@@ -1,0 +1,6 @@
+{
+  "name": "Sekop POS",
+  "description": "Aplikasi kasir (Point of Sale) modern dan responsif untuk usaha Sekop dengan kalkulator terintegrasi, manajemen menu, cetak struk, dan laporan penjualan terkunci password Owner.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
