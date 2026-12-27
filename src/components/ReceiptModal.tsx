@@ -192,6 +192,14 @@ export function ReceiptModal({
                 <span className="shrink-0 text-[#4B5563]">Item</span>
                 <span className="tabular-nums">{totalItems} pcs</span>
               </div>
+              {transaction.note && transaction.note.trim() && (
+                <div className="flex items-start justify-between gap-2 pt-0.5">
+                  <span className="shrink-0 text-[#4B5563]">Catatan</span>
+                  <span className="max-w-[165px] break-words text-right text-[#111827]">
+                    {transaction.note.trim()}
+                  </span>
+                </div>
+              )}
             </div>
 
             <div className="receipt-dashed my-3 border-t border-dashed border-[#9CA3AF]" />

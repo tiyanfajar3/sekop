@@ -68,6 +68,7 @@ function normalizeTransaction(raw: Partial<Transaction>): Transaction | null {
     id: raw.id,
     receiptNo: raw.receiptNo || `SKP-${raw.id.slice(-6).toUpperCase()}`,
     customerName: (raw.customerName && raw.customerName.trim()) || 'Umum',
+    note: typeof raw.note === 'string' ? raw.note.trim() : '',
     paymentMethod,
     items: raw.items,
     total,

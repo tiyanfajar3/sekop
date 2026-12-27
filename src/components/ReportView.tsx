@@ -588,6 +588,11 @@ export function ReportView({
                         <span className="font-semibold text-[#111827]">
                           {trx.customerName || 'Umum'}
                         </span>
+                        {trx.note && trx.note.trim() && (
+                          <p className="mt-1 max-w-[200px] break-words rounded bg-[#F3F4F6] px-1.5 py-0.5 text-[11px] font-medium text-[#4B5563]">
+                            Catatan: {trx.note.trim()}
+                          </p>
+                        )}
                       </td>
                       <td className="whitespace-nowrap px-4 py-3.5 text-xs font-semibold">
                         <span
@@ -688,6 +693,11 @@ export function ReportView({
                       <span aria-hidden="true"> · </span>
                       {formatDateTime(trx.createdAt)}
                     </div>
+                    {trx.note && trx.note.trim() && (
+                      <p className="mt-1.5 inline-block max-w-full break-words rounded bg-[#F3F4F6] px-2 py-0.5 text-[11px] font-medium text-[#4B5563]">
+                        Catatan: {trx.note.trim()}
+                      </p>
+                    )}
                   </div>
                   <div className="shrink-0 font-mono text-sm font-bold text-[#111827] tabular-nums">
                     {formatRupiah(trx.total)}
@@ -894,7 +904,12 @@ export function ReportView({
                       </div>
                     </td>
                     <td className="border border-[#D1D5DB] px-2 py-1.5 font-semibold">
-                      {trx.customerName || 'Umum'}
+                      <div>{trx.customerName || 'Umum'}</div>
+                      {trx.note && trx.note.trim() && (
+                        <div className="mt-0.5 break-words text-[9.5px] font-normal italic text-[#374151]">
+                          Catatan: {trx.note.trim()}
+                        </div>
+                      )}
                     </td>
                     <td className="border border-[#D1D5DB] px-2 py-1.5 font-semibold whitespace-nowrap">
                       {trx.paymentMethod === 'qris' ? 'QRIS' : 'Cash'}

@@ -15,6 +15,7 @@ import {
   QrCode,
   User,
   Settings2,
+  MessageSquareText,
 } from 'lucide-react';
 import { CartItem, CategoryItem, MenuItem, PaymentMethod, Transaction } from '../types';
 import {
@@ -62,6 +63,7 @@ export function PosView({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('Semua');
   const [customerName, setCustomerName] = useState('');
+  const [orderNote, setOrderNote] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
   const [paidRaw, setPaidRaw] = useState('');
   const [showCalculator, setShowCalculator] = useState(true);
@@ -73,6 +75,7 @@ export function PosView({
   if (resetSignal !== prevResetSignal) {
     setPrevResetSignal(resetSignal);
     setCustomerName('');
+    setOrderNote('');
     setPaymentMethod('cash');
     setPaidRaw('');
     setLocalCalcReset((n) => n + 1);
@@ -172,6 +175,7 @@ export function PosView({
       id: generateId('trx'),
       receiptNo: generateReceiptNo(now),
       customerName: finalCustomerName,
+      note: orderNote.trim(),
       paymentMethod,
       items: cart.map((item) => ({
         menuId: item.menuId,
@@ -321,6 +325,39 @@ export function PosView({
                   onClick={() => setCustomerName('')}
                   className="absolute top-1/2 right-2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-[#6B7280] hover:bg-[#F3F4F6]"
                   aria-label="Kosongkan nama pelanggan"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Catatan Pesanan (Opsional) */}
+          <div className="mt-3">
+            <label
+              htmlFor="order-note-input"
+              className="mb-1.5 flex items-center justify-between text-xs font-semibold text-[#374151]"
+            >
+              <span>Catatan Pesanan (Opsional)</span>
+              <span className="font-normal text-[#9CA3AF]">Opsional</span>
+            </label>
+            <div className="relative">
+              <MessageSquareText className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#6B7280]" />
+              <input
+                id="order-note-input"
+                type="text"
+                value={orderNote}
+                onChange={(e) => setOrderNote(e.target.value)}
+                placeholder="Contoh: pesanan owner bayar sekian, less ice, dll."
+                maxLength={200}
+                className="min-h-[42px] w-full rounded-lg border border-[#D1D5DB] bg-white py-2 pr-9 pl-10 text-xs font-medium text-[#111827] transition-colors placeholder:text-[#9CA3AF] focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none"
+              />
+              {orderNote && (
+                <button
+                  type="button"
+                  onClick={() => setOrderNote('')}
+                  className="absolute top-1/2 right-2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-[#6B7280] hover:bg-[#F3F4F6]"
+                  aria-label="Kosongkan catatan pesanan"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -767,6 +804,7 @@ export function PosView({
         onConfirm={() => {
           onClearCart();
           setCustomerName('');
+          setOrderNote('');
           setPaidRaw('');
           setLocalCalcReset((n) => n + 1);
           setConfirmClearOpen(false);

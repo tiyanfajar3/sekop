@@ -70,8 +70,19 @@ service cloud.firestore {
         && request.resource.data.total is number
         && request.resource.data.total >= 0
         && request.resource.data.paymentMethod in ['cash', 'qris']
-        && request.resource.data.items is list;
-      allow update, delete: if isOwner();
+        && request.resource.data.items is list
+        && (
+          !('note' in request.resource.data)
+          || request.resource.data.note == null
+          || (request.resource.data.note is string && request.resource.data.note.size() <= 500)
+        );
+      allow update: if isOwner()
+        && (
+          !('note' in request.resource.data)
+          || request.resource.data.note == null
+          || (request.resource.data.note is string && request.resource.data.note.size() <= 500)
+        );
+      allow delete: if isOwner();
     }
 
     // ---------- Dompet (Khusus Owner) ----------

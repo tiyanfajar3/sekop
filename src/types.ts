@@ -75,6 +75,7 @@ export interface Transaction {
   id: string;
   receiptNo: string;
   customerName: string;
+  note?: string | null;
   paymentMethod: PaymentMethod;
   items: TransactionItem[];
   total: number;
