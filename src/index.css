@@ -94,6 +94,13 @@
   }
 
   /* ----- Thermal Receipt Mode (58mm & 80mm) ----- */
+  body[data-print-mode="receipt-58"] > #root > div > header,
+  body[data-print-mode="receipt-80"] > #root > div > header,
+  body[data-print-mode="receipt-58"] > #root > div > nav,
+  body[data-print-mode="receipt-80"] > #root > div > nav {
+    display: none !important;
+  }
+
   body[data-print-mode="receipt-58"] *,
   body[data-print-mode="receipt-80"] * {
     visibility: hidden !important;
@@ -109,6 +116,7 @@
     display: block !important;
     overflow: visible !important;
     max-height: none !important;
+    min-height: 0 !important;
     background: transparent !important;
     border: none !important;
     box-shadow: none !important;
@@ -121,6 +129,7 @@
   body[data-print-mode="receipt-80"] #sekop-print-receipt,
   body[data-print-mode="receipt-80"] #sekop-print-receipt * {
     visibility: visible !important;
+    color: #000000 !important;
   }
 
   body[data-print-mode="receipt-58"] #sekop-print-receipt {
@@ -139,6 +148,8 @@
     color: #000000 !important;
     font-size: 9.5px !important;
     line-height: 1.35 !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
   }
 
   body[data-print-mode="receipt-80"] #sekop-print-receipt {
@@ -157,6 +168,8 @@
     color: #000000 !important;
     font-size: 11px !important;
     line-height: 1.4 !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
   }
 
   body[data-print-mode="receipt-58"] #sekop-print-receipt .receipt-dashed,

@@ -55,6 +55,7 @@ interface WalletViewProps {
   onUpdateWallet: (wallet: WalletItem) => void;
   onDeleteWallet: (walletId: string) => void;
   onAddWalletTransaction: (trx: WalletTransaction) => void;
+  onUpdateWalletTransaction: (trx: WalletTransaction) => void;
   onDeleteWalletTransaction: (trxId: string) => void;
   onAddExpenseCategory: (category: string) => void;
 }
@@ -102,6 +103,7 @@ export function WalletView({
   onUpdateWallet,
   onDeleteWallet,
   onAddWalletTransaction,
+  onUpdateWalletTransaction,
   onDeleteWalletTransaction,
   onAddExpenseCategory,
 }: WalletViewProps) {
@@ -147,6 +149,22 @@ export function WalletView({
   const [newCategoryName, setNewCategoryName] = useState('');
   const [newCategoryError, setNewCategoryError] = useState<string | null>(null);
 
+  // Edit mutation modal state
+  const [editingTrx, setEditingTrx] = useState<WalletTransaction | null>(null);
+  const [editWalletId, setEditWalletId] = useState('');
+  const [editType, setEditType] = useState<WalletTransactionType>('expense');
+  const [editDate, setEditDate] = useState('');
+  const [editAmountRaw, setEditAmountRaw] = useState('');
+  const [editExpenseCategory, setEditExpenseCategory] = useState('');
+  const [editIncomeSource, setEditIncomeSource] = useState('');
+  const [editNote, setEditNote] = useState('');
+  const [editProofUrl, setEditProofUrl] = useState<string | null>(null);
+  const [editProofName, setEditProofName] = useState('');
+  const [editProofLoading, setEditProofLoading] = useState(false);
+  const [editProofError, setEditProofError] = useState<string | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
+  const editProofInputRef = useRef<HTMLInputElement | null>(null);
+
   // Close proof lightbox on Escape
   useEffect(() => {
     if (!proofPreviewTrx) return;
@@ -158,6 +176,18 @@ export function WalletView({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [proofPreviewTrx]);
+
+  // Close edit mutation modal on Escape (when lightbox is not open on top)
+  useEffect(() => {
+    if (!editingTrx || proofPreviewTrx) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setEditingTrx(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [editingTrx, proofPreviewTrx]);
 
   // Keep selected wallet filter & form walletId valid when wallets change
   useEffect(() => {
@@ -465,6 +495,93 @@ export function WalletView({
     handleClearProof();
     setTrxError(null);
     setCalcResetSignal((n) => n + 1);
+  };
+
+  // Handlers for Edit Mutation Modal
+  const openEditMutationModal = (trx: WalletTransaction) => {
+    setEditingTrx(trx);
+    setEditWalletId(trx.walletId);
+    setEditType(trx.type);
+    setEditDate(trx.date || getTodayDateInput());
+    setEditAmountRaw(String(trx.amount));
+    setEditExpenseCategory(
+      trx.expenseCategory?.trim() || expenseCategories[0] || 'Operasional'
+    );
+    setEditIncomeSource(trx.incomeSource || '');
+    setEditNote(trx.note || '');
+    setEditProofUrl(isSafeImageDataUrl(trx.proofUrl) ? trx.proofUrl : null);
+    setEditProofName(isSafeImageDataUrl(trx.proofUrl) ? 'Bukti tersimpan' : '');
+    setEditProofLoading(false);
+    setEditProofError(null);
+    setEditError(null);
+    if (editProofInputRef.current) editProofInputRef.current.value = '';
+  };
+
+  const handleEditProofFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setEditProofLoading(true);
+    setEditProofError(null);
+    try {
+      const compressed = await compressImageFileToDataUrl(file);
+      setEditProofUrl(compressed);
+      setEditProofName(file.name);
+    } catch (err) {
+      setEditProofError(
+        err instanceof Error ? err.message : 'Gagal memproses foto bukti transaksi.'
+      );
+      if (editProofInputRef.current) editProofInputRef.current.value = '';
+    } finally {
+      setEditProofLoading(false);
+    }
+  };
+
+  const handleClearEditProof = () => {
+    setEditProofUrl(null);
+    setEditProofName('');
+    setEditProofError(null);
+    if (editProofInputRef.current) editProofInputRef.current.value = '';
+  };
+
+  const handleEditMutationSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!editingTrx) return;
+    if (editProofLoading) {
+      setEditError('Tunggu hingga proses kompresi foto bukti selesai.');
+      return;
+    }
+    if (!editWalletId || !wallets.some((w) => w.id === editWalletId)) {
+      setEditError('Pilih dompet yang valid.');
+      return;
+    }
+    const amount = parseCurrencyDigits(editAmountRaw);
+    if (amount <= 0) {
+      setEditError('Nominal mutasi harus lebih dari Rp 0.');
+      return;
+    }
+    if (!editDate) {
+      setEditError('Tanggal mutasi wajib dipilih.');
+      return;
+    }
+    if (editType === 'expense' && !editExpenseCategory.trim()) {
+      setEditError('Pilih kategori pengeluaran.');
+      return;
+    }
+
+    const updated: WalletTransaction = {
+      ...editingTrx,
+      walletId: editWalletId,
+      type: editType,
+      amount,
+      expenseCategory: editType === 'expense' ? editExpenseCategory.trim() : '',
+      incomeSource: editType === 'income' ? editIncomeSource.trim() : '',
+      date: editDate,
+      note: editNote.trim(),
+      proofUrl: editProofUrl ?? null,
+    };
+
+    onUpdateWalletTransaction(updated);
+    setEditingTrx(null);
   };
 
   const parsedTrxAmount = parseCurrencyDigits(trxAmountRaw);
@@ -1240,16 +1357,27 @@ export function WalletView({
                       >
                         {formatRupiah(runningBal)}
                       </td>
-                      <td className="py-3 pl-2 text-right">
-                        <button
-                          type="button"
-                          onClick={() => setDeleteTrxTarget(trx)}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#6B7280] transition-colors hover:bg-[#FEF2F2] hover:text-[#B91C1C]"
-                          aria-label="Hapus mutasi"
-                          title="Hapus mutasi"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
+                      <td className="py-3 pl-2 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1">
+                          <button
+                            type="button"
+                            onClick={() => openEditMutationModal(trx)}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#6B7280] transition-colors hover:bg-[#F0FDFA] hover:text-[#0F766E]"
+                            aria-label="Edit mutasi"
+                            title="Edit mutasi"
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTrxTarget(trx)}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#6B7280] transition-colors hover:bg-[#FEF2F2] hover:text-[#B91C1C]"
+                            aria-label="Hapus mutasi"
+                            title="Hapus mutasi"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -1311,14 +1439,26 @@ export function WalletView({
                       )}
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => setDeleteTrxTarget(trx)}
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#6B7280] hover:bg-[#FEF2F2] hover:text-[#B91C1C]"
-                      aria-label="Hapus mutasi"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => openEditMutationModal(trx)}
+                        className="flex h-8 w-8 items-center justify-center rounded-lg text-[#6B7280] hover:bg-[#F0FDFA] hover:text-[#0F766E]"
+                        aria-label="Edit mutasi"
+                        title="Edit mutasi"
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTrxTarget(trx)}
+                        className="flex h-8 w-8 items-center justify-center rounded-lg text-[#6B7280] hover:bg-[#FEF2F2] hover:text-[#B91C1C]"
+                        aria-label="Hapus mutasi"
+                        title="Hapus mutasi"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
                   </div>
 
                   <div className="mt-2.5 flex items-baseline justify-between border-t border-[#E5E7EB] pt-2 text-xs">
@@ -1552,7 +1692,7 @@ export function WalletView({
       {/* Proof Photo Lightbox Modal */}
       {proofPreviewTrx && isSafeImageDataUrl(proofPreviewTrx.proofUrl) && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
           role="dialog"
           aria-modal="true"
           aria-labelledby="proof-lightbox-title"
@@ -1635,6 +1775,339 @@ export function WalletView({
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Mutation Modal */}
+      {editingTrx && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="edit-mutation-modal-title"
+          onClick={() => setEditingTrx(null)}
+        >
+          <div
+            className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[#E5E7EB] bg-white p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2
+                  id="edit-mutation-modal-title"
+                  className="font-display text-lg font-bold text-[#111827]"
+                >
+                  Edit Mutasi Dompet
+                </h2>
+                <p className="mt-0.5 text-xs text-[#6B7280]">
+                  Saldo dompet dan saldo berjalan otomatis dihitung ulang setelah disimpan.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingTrx(null)}
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-[#6B7280] hover:bg-[#F3F4F6]"
+                aria-label="Tutup modal edit mutasi"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleEditMutationSubmit} className="mt-5 space-y-4">
+              {/* Type Toggle */}
+              <div className="grid grid-cols-2 gap-2 rounded-xl bg-[#F3F4F6] p-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditType('income');
+                    if (editError) setEditError(null);
+                  }}
+                  className={`flex min-h-[42px] items-center justify-center gap-2 rounded-lg text-sm font-semibold transition-colors ${
+                    editType === 'income'
+                      ? 'bg-[#0F766E] text-white shadow-xs'
+                      : 'text-[#4B5563] hover:text-[#111827]'
+                  }`}
+                >
+                  <ArrowDownLeft className="h-4 w-4" />
+                  <span>Pemasukan</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditType('expense');
+                    if (editError) setEditError(null);
+                  }}
+                  className={`flex min-h-[42px] items-center justify-center gap-2 rounded-lg text-sm font-semibold transition-colors ${
+                    editType === 'expense'
+                      ? 'bg-[#B91C1C] text-white shadow-xs'
+                      : 'text-[#4B5563] hover:text-[#111827]'
+                  }`}
+                >
+                  <ArrowUpRight className="h-4 w-4" />
+                  <span>Pengeluaran</span>
+                </button>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                {/* Wallet */}
+                <div>
+                  <label
+                    htmlFor="edit-trx-wallet"
+                    className="mb-1.5 block text-xs font-semibold text-[#374151]"
+                  >
+                    Dompet
+                  </label>
+                  <select
+                    id="edit-trx-wallet"
+                    value={editWalletId}
+                    onChange={(e) => setEditWalletId(e.target.value)}
+                    className="min-h-[44px] w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 text-sm font-medium text-[#111827] focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none"
+                  >
+                    {wallets.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Date */}
+                <div>
+                  <label
+                    htmlFor="edit-trx-date"
+                    className="mb-1.5 block text-xs font-semibold text-[#374151]"
+                  >
+                    Tanggal
+                  </label>
+                  <input
+                    id="edit-trx-date"
+                    type="date"
+                    value={editDate}
+                    onChange={(e) => setEditDate(e.target.value)}
+                    className="min-h-[44px] w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 text-sm font-medium text-[#111827] focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                {/* Amount */}
+                <div>
+                  <label
+                    htmlFor="edit-trx-amount"
+                    className="mb-1.5 block text-xs font-semibold text-[#374151]"
+                  >
+                    Nominal (Rp)
+                  </label>
+                  <div className="relative">
+                    <span className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-sm font-semibold text-[#6B7280]">
+                      Rp
+                    </span>
+                    <input
+                      id="edit-trx-amount"
+                      type="text"
+                      inputMode="numeric"
+                      value={
+                        editAmountRaw
+                          ? formatPlainNumber(parseCurrencyDigits(editAmountRaw))
+                          : ''
+                      }
+                      onChange={(e) => {
+                        setEditAmountRaw(e.target.value.replace(/[^\d]/g, ''));
+                        if (editError) setEditError(null);
+                      }}
+                      placeholder="0"
+                      className="min-h-[44px] w-full rounded-xl border border-[#D1D5DB] bg-white py-2 pr-3.5 pl-11 font-mono text-base font-bold text-[#111827] tabular-nums focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Category / Source */}
+                {editType === 'expense' ? (
+                  <div>
+                    <label
+                      htmlFor="edit-trx-expense-cat"
+                      className="mb-1.5 block text-xs font-semibold text-[#374151]"
+                    >
+                      Kategori Pengeluaran
+                    </label>
+                    <select
+                      id="edit-trx-expense-cat"
+                      value={editExpenseCategory}
+                      onChange={(e) => setEditExpenseCategory(e.target.value)}
+                      className="min-h-[44px] w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 text-sm font-medium text-[#111827] focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none"
+                    >
+                      {editExpenseCategory &&
+                        !expenseCategories.includes(editExpenseCategory) && (
+                          <option value={editExpenseCategory}>{editExpenseCategory}</option>
+                        )}
+                      {expenseCategories.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {cat}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : (
+                  <div>
+                    <label
+                      htmlFor="edit-trx-income-source"
+                      className="mb-1.5 block text-xs font-semibold text-[#374151]"
+                    >
+                      Sumber Pemasukan (Opsional)
+                    </label>
+                    <input
+                      id="edit-trx-income-source"
+                      type="text"
+                      value={editIncomeSource}
+                      onChange={(e) => setEditIncomeSource(e.target.value)}
+                      placeholder="Contoh: QRIS, Tunai, Setoran Kasir"
+                      className="min-h-[44px] w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 text-sm font-medium text-[#111827] focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none"
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* Note */}
+              <div>
+                <label
+                  htmlFor="edit-trx-note"
+                  className="mb-1.5 block text-xs font-semibold text-[#374151]"
+                >
+                  Catatan Singkat (Opsional)
+                </label>
+                <input
+                  id="edit-trx-note"
+                  type="text"
+                  value={editNote}
+                  onChange={(e) => setEditNote(e.target.value)}
+                  placeholder="Catatan mutasi..."
+                  className="min-h-[44px] w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 text-sm font-medium text-[#111827] focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none"
+                />
+              </div>
+
+              {/* Optional Proof Image */}
+              <div>
+                <label
+                  htmlFor="edit-trx-proof-input"
+                  className="mb-1.5 block text-xs font-semibold text-[#374151]"
+                >
+                  Bukti Pembayaran (Opsional)
+                </label>
+                <input
+                  ref={editProofInputRef}
+                  id="edit-trx-proof-input"
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => void handleEditProofFileChange(e)}
+                  className="hidden"
+                />
+
+                {editProofLoading ? (
+                  <div className="flex min-h-[60px] items-center justify-center gap-2 rounded-xl border border-dashed border-[#0F766E]/50 bg-[#F0FDFA] px-4 py-3 text-xs font-semibold text-[#0F766E]">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Mengompres foto bukti...</span>
+                  </div>
+                ) : editProofUrl ? (
+                  <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setProofPreviewTrx({
+                          ...editingTrx,
+                          walletId: editWalletId,
+                          type: editType,
+                          amount: parseCurrencyDigits(editAmountRaw),
+                          expenseCategory: editType === 'expense' ? editExpenseCategory : '',
+                          incomeSource: editType === 'income' ? editIncomeSource : '',
+                          date: editDate,
+                          note: editNote.trim(),
+                          proofUrl: editProofUrl,
+                        })
+                      }
+                      className="group relative h-16 w-16 shrink-0 overflow-hidden rounded-lg border border-[#D1D5DB] bg-white"
+                      title="Klik untuk memperbesar pratinjau"
+                    >
+                      <img
+                        src={editProofUrl}
+                        alt="Pratinjau bukti transaksi"
+                        className="h-full w-full object-cover transition-transform group-hover:scale-105"
+                      />
+                    </button>
+
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-xs font-semibold text-[#111827]">
+                        {editProofName || 'Bukti transaksi'}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-[#6B7280]">
+                        Ukuran: {formatKilobytes(estimateDataUrlSizeBytes(editProofUrl))}
+                      </p>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => editProofInputRef.current?.click()}
+                        className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[#D1D5DB] bg-white px-2.5 text-xs font-semibold text-[#111827] hover:bg-[#F3F4F6]"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        <span>Ganti Foto</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleClearEditProof}
+                        className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-2.5 text-xs font-semibold text-[#B91C1C] hover:bg-[#FEE2E2]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Hapus Foto</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => editProofInputRef.current?.click()}
+                    className="flex min-h-[54px] w-full items-center justify-center gap-2 rounded-xl border border-dashed border-[#D1D5DB] bg-[#F9FAFB] px-4 py-3 text-xs font-semibold text-[#374151] hover:border-[#0F766E] hover:bg-[#F0FDFA]/60"
+                  >
+                    <ImagePlus className="h-4 w-4 shrink-0 text-[#0F766E]" />
+                    <span>Upload Foto Bukti Pembayaran</span>
+                  </button>
+                )}
+
+                {editProofError && (
+                  <p className="mt-1.5 text-[11px] font-semibold text-[#B91C1C]">
+                    {editProofError}
+                  </p>
+                )}
+              </div>
+
+              {editError && (
+                <div
+                  role="alert"
+                  className="flex items-center gap-2 rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs font-semibold text-[#B91C1C]"
+                >
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{editError}</span>
+                </div>
+              )}
+
+              <div className="flex gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setEditingTrx(null)}
+                  className="min-h-[44px] flex-1 rounded-xl border border-[#E5E7EB] bg-white px-4 text-sm font-semibold text-[#111827] hover:bg-[#F3F4F6]"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={editProofLoading}
+                  className="min-h-[44px] flex-1 rounded-xl bg-[#0F766E] px-4 text-sm font-bold text-white hover:bg-[#115E59] disabled:opacity-50"
+                >
+                  Simpan Perubahan
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

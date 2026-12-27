@@ -465,6 +465,25 @@ export async function createWalletMutationDoc(trx: WalletTransaction): Promise<v
   }
 }
 
+export async function updateWalletMutationDoc(trx: WalletTransaction): Promise<void> {
+  const path = `${COLLECTIONS.WALLET_MUTATIONS}/${trx.id}`;
+  try {
+    await updateDoc(doc(db, COLLECTIONS.WALLET_MUTATIONS, trx.id), {
+      walletId: trx.walletId,
+      type: trx.type,
+      amount: trx.amount,
+      expenseCategory: trx.expenseCategory,
+      incomeSource: trx.incomeSource,
+      date: trx.date,
+      note: trx.note,
+      proofUrl: trx.proofUrl ?? null,
+    });
+  } catch (error) {
+    logAndExtract(error, OperationType.UPDATE, path);
+    throw error;
+  }
+}
+
 export async function deleteWalletMutationDoc(trxId: string): Promise<void> {
   const path = `${COLLECTIONS.WALLET_MUTATIONS}/${trxId}`;
   try {

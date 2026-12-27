@@ -1,7 +1,17 @@
-import { useEffect } from 'react';
-import { Printer, X, RotateCcw } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import {
+  Printer,
+  X,
+  RotateCcw,
+  Copy,
+  Check,
+  Share2,
+  ExternalLink,
+  AlertCircle,
+} from 'lucide-react';
 import { ThermalPaperSize, Transaction } from '../types';
 import { formatDateTime, formatRupiah } from '../utils/format';
+import { formatReceiptText } from '../utils/receiptText';
 import { SekopLogo } from './SekopLogo';
 
 interface ReceiptModalProps {
@@ -13,6 +23,50 @@ interface ReceiptModalProps {
   onNewOrder?: () => void;
 }
 
+interface FeedbackState {
+  type: 'success' | 'info' | 'error';
+  text: string;
+}
+
+function detectStandalonePwa(): boolean {
+  if (typeof window === 'undefined') return false;
+  const displayModeStandalone =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(display-mode: standalone)').matches;
+  const iosStandalone = Boolean(
+    (navigator as Navigator & { standalone?: boolean }).standalone
+  );
+  return displayModeStandalone || iosStandalone;
+}
+
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to execCommand fallback for WebViews / restricted contexts
+    }
+  }
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.top = '-9999px';
+    textarea.style.left = '-9999px';
+    document.body.appendChild(textarea);
+    textarea.focus();
+    textarea.select();
+    textarea.setSelectionRange(0, textarea.value.length);
+    const copied = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return copied;
+  } catch {
+    return false;
+  }
+}
+
 export function ReceiptModal({
   transaction,
   mode,
@@ -21,6 +75,46 @@ export function ReceiptModal({
   onClose,
   onNewOrder,
 }: ReceiptModalProps) {
+  const [copied, setCopied] = useState(false);
+  const [feedback, setFeedback] = useState<FeedbackState | null>(null);
+  const [showPwaFallback, setShowPwaFallback] = useState(false);
+
+  const printRespondedRef = useRef(false);
+  const cleanupTimerRef = useRef<number | null>(null);
+  const feedbackTimerRef = useRef<number | null>(null);
+  const copiedTimerRef = useRef<number | null>(null);
+
+  const canShare =
+    typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+  const isStandalonePwa = detectStandalonePwa();
+
+  const clearFeedbackTimer = () => {
+    if (feedbackTimerRef.current !== null) {
+      window.clearTimeout(feedbackTimerRef.current);
+      feedbackTimerRef.current = null;
+    }
+  };
+
+  const showTransientFeedback = (next: FeedbackState, durationMs = 2800) => {
+    clearFeedbackTimer();
+    setFeedback(next);
+    feedbackTimerRef.current = window.setTimeout(() => {
+      setFeedback(null);
+      feedbackTimerRef.current = null;
+    }, durationMs);
+  };
+
+  useEffect(() => {
+    setCopied(false);
+    setFeedback(null);
+    setShowPwaFallback(false);
+    clearFeedbackTimer();
+    if (copiedTimerRef.current !== null) {
+      window.clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = null;
+    }
+  }, [transaction?.id]);
+
   useEffect(() => {
     if (!transaction) return;
     const handleKey = (e: KeyboardEvent) => {
@@ -34,34 +128,138 @@ export function ReceiptModal({
   }, [transaction, mode, onClose, onNewOrder]);
 
   useEffect(() => {
-    const cleanup = () => {
+    const clearPrintMode = () => {
       if (document.body.getAttribute('data-print-mode')?.startsWith('receipt-')) {
         document.body.removeAttribute('data-print-mode');
       }
     };
-    window.addEventListener('afterprint', cleanup);
+    const markPrintResponded = () => {
+      printRespondedRef.current = true;
+    };
+    const handleAfterPrint = () => {
+      markPrintResponded();
+      clearPrintMode();
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        markPrintResponded();
+      }
+    };
+
+    window.addEventListener('afterprint', handleAfterPrint);
+    window.addEventListener('blur', markPrintResponded);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
-      window.removeEventListener('afterprint', cleanup);
-      cleanup();
+      window.removeEventListener('afterprint', handleAfterPrint);
+      window.removeEventListener('blur', markPrintResponded);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (cleanupTimerRef.current !== null) {
+        window.clearTimeout(cleanupTimerRef.current);
+      }
+      if (feedbackTimerRef.current !== null) {
+        window.clearTimeout(feedbackTimerRef.current);
+      }
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+      clearPrintMode();
     };
   }, []);
 
   if (!transaction) return null;
 
   const handlePrint = () => {
+    if (cleanupTimerRef.current !== null) {
+      window.clearTimeout(cleanupTimerRef.current);
+      cleanupTimerRef.current = null;
+    }
+
     document.body.setAttribute(
       'data-print-mode',
       paperSize === '80mm' ? 'receipt-80' : 'receipt-58'
     );
-    // Allow browser layout pass before invoking print dialog
-    window.setTimeout(() => {
+
+    if (typeof window.print !== 'function') {
+      document.body.removeAttribute('data-print-mode');
+      if (isStandalonePwa) {
+        setShowPwaFallback(true);
+      }
+      showTransientFeedback({
+        type: 'error',
+        text: 'Perangkat tidak mendukung cetak langsung. Gunakan Salin atau Bagikan Struk.',
+      }, 4000);
+      return;
+    }
+
+    printRespondedRef.current = false;
+
+    try {
+      // Call synchronously inside click handler so iOS Safari preserves user gesture
       window.print();
-      window.setTimeout(() => {
-        if (document.body.getAttribute('data-print-mode')?.startsWith('receipt-')) {
-          document.body.removeAttribute('data-print-mode');
-        }
-      }, 1500);
-    }, 60);
+    } catch {
+      document.body.removeAttribute('data-print-mode');
+      if (isStandalonePwa) {
+        setShowPwaFallback(true);
+      }
+      showTransientFeedback({
+        type: 'error',
+        text: 'Cetak tidak dapat dibuka. Gunakan Salin Teks atau Bagikan Struk.',
+      }, 4000);
+      return;
+    }
+
+    cleanupTimerRef.current = window.setTimeout(() => {
+      if (document.body.getAttribute('data-print-mode')?.startsWith('receipt-')) {
+        document.body.removeAttribute('data-print-mode');
+      }
+      if (isStandalonePwa && !printRespondedRef.current) {
+        setShowPwaFallback(true);
+      }
+      cleanupTimerRef.current = null;
+    }, 1200);
+  };
+
+  const handleCopyText = async () => {
+    const text = formatReceiptText(transaction);
+    const ok = await copyTextToClipboard(text);
+    if (ok) {
+      setCopied(true);
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+      copiedTimerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        copiedTimerRef.current = null;
+      }, 2000);
+      showTransientFeedback({
+        type: 'success',
+        text: 'Teks struk berhasil disalin.',
+      });
+    } else {
+      showTransientFeedback({
+        type: 'error',
+        text: 'Gagal menyalin teks struk. Coba gunakan tombol Bagikan.',
+      }, 3500);
+    }
+  };
+
+  const handleShare = async () => {
+    if (!canShare) return;
+    const text = formatReceiptText(transaction);
+    try {
+      await navigator.share({
+        title: `Struk Sekop ${transaction.receiptNo}`,
+        text,
+      });
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        return;
+      }
+      showTransientFeedback({
+        type: 'error',
+        text: 'Gagal membuka menu berbagi. Gunakan tombol Salin Teks Struk.',
+      }, 3500);
+    }
   };
 
   const handlePrimaryClose = () => {
@@ -74,6 +272,7 @@ export function ReceiptModal({
 
   const totalItems = transaction.items.reduce((acc, item) => acc + item.qty, 0);
   const isCompact = paperSize === '58mm';
+  const currentUrl = typeof window !== 'undefined' ? window.location.href : '/';
 
   return (
     <div
@@ -263,29 +462,98 @@ export function ReceiptModal({
         </div>
 
         {/* Footer actions */}
-        <div className="grid grid-cols-2 gap-2.5 border-t border-[#E5E7EB] bg-white p-4 print:hidden">
-          <button
-            type="button"
-            onClick={handlePrint}
-            className="flex min-h-[46px] items-center justify-center gap-2 rounded-lg border border-[#111827] bg-[#111827] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#1F2937] active:scale-[0.98]"
-          >
-            <Printer className="h-4 w-4" />
-            <span>Cetak {paperSize}</span>
-          </button>
-          <button
-            type="button"
-            onClick={handlePrimaryClose}
-            className="flex min-h-[46px] items-center justify-center gap-2 rounded-lg bg-[#0F766E] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#115E59] active:scale-[0.98]"
-          >
-            {mode === 'checkout' ? (
-              <>
-                <RotateCcw className="h-4 w-4" />
-                <span>Pesanan Baru</span>
-              </>
-            ) : (
-              <span>Tutup</span>
+        <div className="space-y-2.5 border-t border-[#E5E7EB] bg-white p-4 print:hidden">
+          {feedback && (
+            <div
+              role="status"
+              className={`rounded-lg border px-3 py-2 text-xs font-medium ${
+                feedback.type === 'success'
+                  ? 'border-[#99F6E4] bg-[#F0FDFA] text-[#0F766E]'
+                  : feedback.type === 'error'
+                    ? 'border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]'
+                    : 'border-[#E5E7EB] bg-[#F9FAFB] text-[#374151]'
+              }`}
+            >
+              {feedback.text}
+            </div>
+          )}
+
+          {showPwaFallback && (
+            <div className="space-y-2 rounded-lg border border-[#FCD34D] bg-[#FFFBEB] p-3">
+              <div className="flex items-start gap-2 text-xs text-[#92400E]">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#D97706]" />
+                <span>
+                  Cetak tidak merespons di mode aplikasi (PWA). Buka di browser untuk mencetak, atau gunakan Salin / Bagikan Struk.
+                </span>
+              </div>
+              <a
+                href={currentUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg border border-[#D97706] bg-white px-3 text-xs font-semibold text-[#92400E] transition-colors hover:bg-[#FEF3C7] active:scale-[0.98]"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                <span>Buka di Browser untuk Cetak</span>
+              </a>
+            </div>
+          )}
+
+          {/* Share & Copy fallback row */}
+          <div className={`grid gap-2.5 ${canShare ? 'grid-cols-2' : 'grid-cols-1'}`}>
+            <button
+              type="button"
+              onClick={handleCopyText}
+              className="flex min-h-[42px] items-center justify-center gap-2 rounded-lg border border-[#D1D5DB] bg-[#F9FAFB] px-3 text-xs font-semibold text-[#111827] transition-colors hover:bg-[#F3F4F6] active:scale-[0.98]"
+            >
+              {copied ? (
+                <>
+                  <Check className="h-4 w-4 text-[#0F766E]" />
+                  <span className="text-[#0F766E]">Teks Tersalin</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-4 w-4 text-[#4B5563]" />
+                  <span>Salin Teks Struk</span>
+                </>
+              )}
+            </button>
+            {canShare && (
+              <button
+                type="button"
+                onClick={handleShare}
+                className="flex min-h-[42px] items-center justify-center gap-2 rounded-lg border border-[#D1D5DB] bg-[#F9FAFB] px-3 text-xs font-semibold text-[#111827] transition-colors hover:bg-[#F3F4F6] active:scale-[0.98]"
+              >
+                <Share2 className="h-4 w-4 text-[#4B5563]" />
+                <span>Bagikan Struk</span>
+              </button>
             )}
-          </button>
+          </div>
+
+          {/* Primary action row */}
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={handlePrint}
+              className="flex min-h-[46px] items-center justify-center gap-2 rounded-lg border border-[#111827] bg-[#111827] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#1F2937] active:scale-[0.98]"
+            >
+              <Printer className="h-4 w-4" />
+              <span>Cetak {paperSize}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handlePrimaryClose}
+              className="flex min-h-[46px] items-center justify-center gap-2 rounded-lg bg-[#0F766E] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#115E59] active:scale-[0.98]"
+            >
+              {mode === 'checkout' ? (
+                <>
+                  <RotateCcw className="h-4 w-4" />
+                  <span>Pesanan Baru</span>
+                </>
+              ) : (
+                <span>Tutup</span>
+              )}
+            </button>
+          </div>
         </div>
       </div>
     </div>

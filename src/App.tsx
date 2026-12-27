@@ -90,6 +90,7 @@ import {
   subscribeWalletMutations,
   subscribeWallets,
   updateMenuAvailabilityDoc,
+  updateWalletMutationDoc,
   upsertAttendanceDoc,
   upsertCategoryDoc,
   upsertEmployeeDoc,
@@ -778,6 +779,18 @@ export default function App() {
       .catch((error) => showToast(formatFirebaseErrorMessage(error)));
   };
 
+  const handleUpdateWalletTransaction = (updated: WalletTransaction) => {
+    if (!ensureOwnerWritable()) return;
+    setWalletTransactions((prev) => {
+      const next = prev.map((t) => (t.id === updated.id ? updated : t));
+      saveWalletTransactions(next);
+      return next;
+    });
+    void updateWalletMutationDoc(updated)
+      .then(() => showToast('Perubahan mutasi disimpan & saldo diperbarui'))
+      .catch((error) => showToast(formatFirebaseErrorMessage(error)));
+  };
+
   const handleDeleteWalletTransaction = (trxId: string) => {
     if (!ensureOwnerWritable()) return;
     void deleteWalletMutationDoc(trxId)
@@ -1166,6 +1179,7 @@ export default function App() {
             onUpdateWallet={handleUpdateWallet}
             onDeleteWallet={handleDeleteWallet}
             onAddWalletTransaction={handleAddWalletTransaction}
+            onUpdateWalletTransaction={handleUpdateWalletTransaction}
             onDeleteWalletTransaction={handleDeleteWalletTransaction}
             onAddExpenseCategory={handleAddExpenseCategory}
           />
