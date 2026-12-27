@@ -1065,7 +1065,7 @@ export default function App() {
   return (
     <div className="flex min-h-screen flex-col bg-[#F6F7F8] text-[#111827]">
       {/* Sticky Top Header (3-zone contract) */}
-      <header className="sticky top-0 z-40 h-[61px] border-b border-[#E5E7EB] bg-white/95 backdrop-blur-sm print:hidden">
+      <header className="no-print sticky top-0 z-40 h-[61px] border-b border-[#E5E7EB] bg-white/95 backdrop-blur-sm print:hidden">
         <div className="mx-auto flex h-full w-full max-w-[1440px] items-center justify-between gap-4 px-4 sm:gap-8 sm:px-6">
           {/* Zone 1: Single-line Brand */}
           <button
@@ -1133,7 +1133,7 @@ export default function App() {
       {(effectiveConnectionStatus === 'offline' || effectiveConnectionStatus === 'error') && (
         <div
           role="status"
-          className={`border-b px-4 py-2 text-xs font-semibold print:hidden ${
+          className={`no-print border-b px-4 py-2 text-xs font-semibold print:hidden ${
             effectiveConnectionStatus === 'error'
               ? 'border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]'
               : 'border-[#FDE68A] bg-[#FEF3C7] text-[#92400E]'
@@ -1269,7 +1269,7 @@ export default function App() {
 
       {/* Mobile Bottom Navigation Bar */}
       <nav
-        className="fixed right-0 bottom-0 left-0 z-40 border-t border-[#E5E7EB] bg-white/95 backdrop-blur-sm md:hidden print:hidden"
+        className="no-print fixed right-0 bottom-0 left-0 z-40 border-t border-[#E5E7EB] bg-white/95 backdrop-blur-sm md:hidden print:hidden"
         aria-label="Navigasi seluler"
       >
         <div
@@ -1372,7 +1372,7 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-xl bg-[#111827] px-4 py-2.5 text-center text-xs font-semibold text-white shadow-lg md:bottom-6 print:hidden"
+          className="no-print fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-xl bg-[#111827] px-4 py-2.5 text-center text-xs font-semibold text-white shadow-lg md:bottom-6 print:hidden"
         >
           {toast}
         </div>

@@ -55,7 +55,7 @@
 /* Print-only containers hidden on screen */
 #sekop-print-report,
 #sekop-print-employee-report,
-.receipt-print-area {
+.receipt-print-only {
   display: none;
 }
 
@@ -86,9 +86,10 @@
   body {
     background: #ffffff !important;
     color: #000000 !important;
+    position: static !important;
     margin: 0 !important;
     padding: 0 !important;
-    width: auto !important;
+    width: 100% !important;
     height: auto !important;
     min-height: 0 !important;
     overflow: visible !important;
@@ -96,14 +97,22 @@
     print-color-adjust: exact !important;
   }
 
+  /* Unconditionally hide all UI elements marked no-print (navbar, floating cart bar, catalog grid, modals) */
+  .no-print {
+    display: none !important;
+  }
+
   /* ----- Thermal Receipt Mode (58mm & 80mm) ----- */
   body[data-print-mode="receipt-58"],
   body[data-print-mode="receipt-80"],
-  body:not([data-print-mode]):has(> .receipt-print-area) {
+  body:not([data-print-mode]):has(> .receipt-print-only) {
     visibility: hidden !important;
+    position: static !important;
     margin: 0 !important;
     padding: 0 !important;
+    width: 100% !important;
     height: auto !important;
+    min-height: 0 !important;
     overflow: visible !important;
     background: #ffffff !important;
   }
@@ -111,22 +120,22 @@
   /* Completely remove web app, navbar, modal backdrop, and action buttons from print flow */
   body[data-print-mode="receipt-58"] > #root,
   body[data-print-mode="receipt-80"] > #root,
-  body:not([data-print-mode]):has(> .receipt-print-area) > #root,
-  body[data-print-mode="receipt-58"] .print\:hidden,
-  body[data-print-mode="receipt-80"] .print\:hidden {
+  body:not([data-print-mode]):has(> .receipt-print-only) > #root {
     display: none !important;
   }
 
-  body[data-print-mode="receipt-58"] > .receipt-print-area,
-  body[data-print-mode="receipt-80"] > .receipt-print-area,
-  body:not([data-print-mode]) > .receipt-print-area {
+  body[data-print-mode="receipt-58"] > .receipt-print-only,
+  body[data-print-mode="receipt-80"] > .receipt-print-only,
+  body:not([data-print-mode]) > .receipt-print-only {
     visibility: visible !important;
     display: block !important;
     position: static !important;
+    inset: auto !important;
+    width: 100% !important;
     height: auto !important;
     min-height: 0 !important;
     overflow: visible !important;
-    margin: 0 !important;
+    margin: 0 auto !important;
     border: none !important;
     border-radius: 0 !important;
     box-shadow: none !important;
@@ -137,35 +146,51 @@
     page-break-inside: avoid !important;
   }
 
-  body[data-print-mode="receipt-58"] > .receipt-print-area *,
-  body[data-print-mode="receipt-80"] > .receipt-print-area *,
-  body:not([data-print-mode]) > .receipt-print-area * {
+  body[data-print-mode="receipt-58"] > .receipt-print-only *,
+  body[data-print-mode="receipt-80"] > .receipt-print-only *,
+  body:not([data-print-mode]) > .receipt-print-only * {
     visibility: visible !important;
     color: #000000 !important;
   }
 
-  body[data-print-mode="receipt-58"] > .receipt-print-area,
-  body:not([data-print-mode]) > .receipt-print-area[data-paper-size="58mm"] {
+  .receipt-print-only .receipt-paper-inner {
+    position: static !important;
+    width: 100% !important;
+    height: auto !important;
+    overflow: visible !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .receipt-print-only .receipt-item-block {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  body[data-print-mode="receipt-58"] > .receipt-print-only,
+  body:not([data-print-mode]) > .receipt-print-only[data-paper-size="58mm"] {
     page: receipt58;
-    width: 58mm !important;
+    width: 100% !important;
     max-width: 58mm !important;
+    margin: 0 auto !important;
     padding: 2mm !important;
   }
 
-  body[data-print-mode="receipt-80"] > .receipt-print-area,
-  body:not([data-print-mode]) > .receipt-print-area[data-paper-size="80mm"] {
+  body[data-print-mode="receipt-80"] > .receipt-print-only,
+  body:not([data-print-mode]) > .receipt-print-only[data-paper-size="80mm"] {
     page: receipt80;
-    width: 80mm !important;
+    width: 100% !important;
     max-width: 80mm !important;
+    margin: 0 auto !important;
     padding: 3mm !important;
   }
 
-  .receipt-print-area .receipt-dashed {
+  .receipt-print-only .receipt-dashed {
     border-color: #000000 !important;
   }
 
   /* ----- Sales Report Mode (A4) ----- */
-  body[data-print-mode="report"] > .receipt-print-area,
+  body[data-print-mode="report"] > .receipt-print-only,
   body[data-print-mode="report"] > #root > div > header,
   body[data-print-mode="report"] > #root > div > nav,
   body[data-print-mode="report"] .print-hide-report {
@@ -193,7 +218,7 @@
   }
 
   /* ----- Employee Wage Recap Report Mode (A4 Landscape) ----- */
-  body[data-print-mode="employee-report"] > .receipt-print-area,
+  body[data-print-mode="employee-report"] > .receipt-print-only,
   body[data-print-mode="employee-report"] > #root > div > header,
   body[data-print-mode="employee-report"] > #root > div > nav,
   body[data-print-mode="employee-report"] .print-hide-report {

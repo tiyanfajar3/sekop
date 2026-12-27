@@ -332,7 +332,7 @@ export function OrdersView({
   };
 
   return (
-    <div className="mx-auto w-full max-w-[1280px] flex-1 px-4 pt-5 pb-28 sm:px-6 lg:pb-12">
+    <div className="no-print mx-auto w-full max-w-[1280px] flex-1 px-4 pt-5 pb-28 sm:px-6 lg:pb-12">
       {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
@@ -801,7 +801,7 @@ export function OrdersView({
       {/* Order Detail Modal (Read-only for Kasir & Owner) */}
       {detailTarget && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="order-detail-title"
@@ -969,7 +969,7 @@ export function OrdersView({
       {/* Owner-Only Edit Transaction Modal */}
       {isOwner && editingTrx && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="edit-order-modal-title"

@@ -176,7 +176,7 @@ function ReceiptPaper({
       {/* Line items */}
       <div className="space-y-1.5">
         {transaction.items.map((item) => (
-          <div key={`${item.menuId}-${item.name}`}>
+          <div key={`${item.menuId}-${item.name}`} className="receipt-item-block">
             <div className="font-bold">{item.name}</div>
             <div
               className={`mt-0.5 flex items-center justify-between gap-2 text-[10px] ${
@@ -322,6 +322,14 @@ export function ReceiptModal({
         document.body.removeAttribute('data-print-mode');
       }
     };
+    const handleBeforePrint = () => {
+      if (transaction) {
+        document.body.setAttribute(
+          'data-print-mode',
+          paperSize === '80mm' ? 'receipt-80' : 'receipt-58'
+        );
+      }
+    };
     const markPrintResponded = () => {
       printRespondedRef.current = true;
     };
@@ -335,10 +343,12 @@ export function ReceiptModal({
       }
     };
 
+    window.addEventListener('beforeprint', handleBeforePrint);
     window.addEventListener('afterprint', handleAfterPrint);
     window.addEventListener('blur', markPrintResponded);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
+      window.removeEventListener('beforeprint', handleBeforePrint);
       window.removeEventListener('afterprint', handleAfterPrint);
       window.removeEventListener('blur', markPrintResponded);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
@@ -353,7 +363,7 @@ export function ReceiptModal({
       }
       clearPrintMode();
     };
-  }, []);
+  }, [transaction, paperSize]);
 
   if (!transaction) return null;
 
@@ -466,7 +476,7 @@ export function ReceiptModal({
     <>
       <div
         id="sekop-receipt-modal-root"
-        className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 print:hidden"
+        className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 print:hidden"
         role="dialog"
         aria-modal="true"
         aria-labelledby="receipt-modal-title"
@@ -478,7 +488,7 @@ export function ReceiptModal({
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal header */}
-        <div className="flex items-center justify-between border-b border-[#E5E7EB] px-5 py-3.5 print:hidden">
+        <div className="no-print flex items-center justify-between border-b border-[#E5E7EB] px-5 py-3.5 print:hidden">
           <h2 id="receipt-modal-title" className="font-display text-base font-semibold text-[#111827]">
             {mode === 'checkout' ? 'Transaksi Berhasil' : 'Cetak Ulang Struk'}
           </h2>
@@ -493,7 +503,7 @@ export function ReceiptModal({
         </div>
 
         {/* Thermal Paper Size Selector */}
-        <div className="flex items-center justify-between gap-3 border-b border-[#E5E7EB] bg-[#F9FAFB] px-5 py-2.5 print:hidden">
+        <div className="no-print flex items-center justify-between gap-3 border-b border-[#E5E7EB] bg-[#F9FAFB] px-5 py-2.5 print:hidden">
           <span className="text-xs font-semibold text-[#4B5563]">Ukuran Kertas Termal</span>
           <div
             className="inline-flex items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white p-0.5"
@@ -535,7 +545,7 @@ export function ReceiptModal({
         </div>
 
         {/* Footer actions */}
-        <div className="space-y-2.5 border-t border-[#E5E7EB] bg-white p-4 print:hidden">
+        <div className="no-print space-y-2.5 border-t border-[#E5E7EB] bg-white p-4 print:hidden">
           {feedback && (
             <div
               role="status"
@@ -635,7 +645,7 @@ export function ReceiptModal({
       {typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="receipt-print-area"
+            className="receipt-print-only"
             data-paper-size={paperSize}
             aria-hidden="true"
           >

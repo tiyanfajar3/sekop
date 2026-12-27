@@ -836,7 +836,7 @@ export function PosView({
   return (
     <div className="mx-auto grid w-full max-w-[1440px] flex-1 grid-cols-1 lg:grid-cols-[1fr_390px] xl:grid-cols-[1fr_420px]">
       {/* Left: Catalog Area */}
-      <section className="flex min-w-0 flex-col px-4 pt-4 pb-32 sm:px-6 lg:pb-8">
+      <section className="no-print flex min-w-0 flex-col px-4 pt-4 pb-32 sm:px-6 lg:pb-8">
         {/* Search & Category toolbar */}
         <div className="flex flex-col gap-3">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -931,7 +931,7 @@ export function PosView({
             )}
           </div>
         ) : (
-          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
+          <div className="no-print mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
             {filteredMenu.map((item) => {
               const qtyInCart = cartQtyMap.get(item.id) ?? 0;
               const isSelected = qtyInCart > 0;
@@ -1001,13 +1001,13 @@ export function PosView({
       </section>
 
       {/* Right: Desktop Sticky Order Panel */}
-      <aside className="hidden border-l border-[#E5E7EB] bg-white lg:sticky lg:top-[61px] lg:block lg:h-[calc(100vh-61px)]">
+      <aside className="no-print hidden border-l border-[#E5E7EB] bg-white lg:sticky lg:top-[61px] lg:block lg:h-[calc(100vh-61px)]">
         {orderPanelContent}
       </aside>
 
       {/* Mobile Floating Cart Summary Bar (above bottom nav) */}
       {!mobileCartOpen && cart.length > 0 && (
-        <div className="fixed right-4 bottom-[72px] left-4 z-30 lg:hidden">
+        <div className="no-print fixed right-4 bottom-[72px] left-4 z-30 lg:hidden">
           <button
             type="button"
             onClick={() => setMobileCartOpen(true)}
@@ -1030,7 +1030,7 @@ export function PosView({
       {/* Mobile Slide-Up Bottom Sheet */}
       {mobileCartOpen && (
         <div
-          className="fixed inset-0 z-50 flex flex-col justify-end bg-black/50 lg:hidden"
+          className="no-print fixed inset-0 z-50 flex flex-col justify-end bg-black/50 lg:hidden"
           onClick={() => setMobileCartOpen(false)}
           role="dialog"
           aria-modal="true"
