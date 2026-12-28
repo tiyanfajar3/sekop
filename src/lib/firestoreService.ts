@@ -35,6 +35,8 @@ import {
   KasirNotePriority,
   KasirNoteTarget,
   MenuItem,
+  OwnerNote,
+  OwnerNoteStatus,
   SecuritySettings,
   SocialLinkItem,
   SocialPlatform,
@@ -65,6 +67,7 @@ export const COLLECTIONS = {
   WALLETS: 'wallets',
   WALLET_MUTATIONS: 'walletMutations',
   WALLET_NOTES: 'walletNotes',
+  OWNER_NOTES: 'ownerNotes',
   EMPLOYEES: 'employees',
   EMPLOYEE_ATTENDANCE: 'employeeAttendance',
   ATTENDANCE_SUBMISSIONS: 'attendanceSubmissions',
@@ -2510,6 +2513,165 @@ export async function deleteWalletNoteDoc(
     await deleteDoc(doc(db, COLLECTIONS.WALLET_NOTES, noteId));
   } catch (error) {
     throwWalletNotesPermissionMessage(error, OperationType.DELETE, path);
+  }
+}
+
+// ---------- Owner-only Dashboard Notes (ownerNotes/{noteId}) ----------
+
+function normalizeOwnerNote(id: string, raw: Partial<OwnerNote>): OwnerNote {
+  const nowIso = new Date().toISOString();
+  const status: OwnerNoteStatus = raw.status === 'done' ? 'done' : 'open';
+  return {
+    id,
+    content: typeof raw.content === 'string' ? raw.content.trim() : '',
+    status,
+    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : nowIso,
+    createdByUid: typeof raw.createdByUid === 'string' ? raw.createdByUid : '',
+    createdByName:
+      typeof raw.createdByName === 'string' && raw.createdByName.trim()
+        ? raw.createdByName.trim()
+        : 'Owner',
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : nowIso,
+    updatedByUid: typeof raw.updatedByUid === 'string' ? raw.updatedByUid : '',
+    updatedByName:
+      typeof raw.updatedByName === 'string' && raw.updatedByName.trim()
+        ? raw.updatedByName.trim()
+        : 'Owner',
+  };
+}
+
+export function subscribeOwnerNotes({
+  onData,
+  onError,
+}: SnapshotCallbacks<OwnerNote>): Unsubscribe {
+  const path = COLLECTIONS.OWNER_NOTES;
+  const q = query(collection(db, path), limit(300));
+  return onSnapshot(
+    q,
+    { includeMetadataChanges: true },
+    (snap) => {
+      const list = snap.docs
+        .map((d) => normalizeOwnerNote(d.id, d.data() as Partial<OwnerNote>))
+        .sort((a, b) => {
+          if (a.status !== b.status) return a.status === 'open' ? -1 : 1;
+          return (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt);
+        });
+      onData(list, snap.metadata.fromCache);
+    },
+    (error) => {
+      const msg = logAndExtract(error, OperationType.LIST, path);
+      onError(error, msg);
+    }
+  );
+}
+
+export interface OwnerNotePayload {
+  content: string;
+  status?: OwnerNoteStatus;
+}
+
+function throwOwnerNotesPermissionMessage(
+  error: unknown,
+  op: OperationType,
+  path: string
+): never {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code)
+      : '';
+  const msg = error instanceof Error ? error.message : String(error);
+  if (code === 'permission-denied' || msg.includes('Missing or insufficient permissions')) {
+    console.warn('Owner note operation blocked by Firestore Rules:', path);
+    throw new Error(
+      'Izin koleksi ownerNotes belum aktif di project sekop-f4079. Klik "Salin Firestore Rules" di menu Pengaturan Owner, lalu tempel & Publish di Firebase Console (Firestore Database → Rules).'
+    );
+  }
+  logAndExtract(error, op, path);
+  throw error;
+}
+
+export async function createOwnerNoteDoc(
+  payload: OwnerNotePayload,
+  actor: UserProfile | null | undefined
+): Promise<OwnerNote> {
+  const owner = assertActiveOwner(actor, 'menambah catatan khusus owner');
+  const cleanContent = payload.content.trim().slice(0, 1000);
+  if (!cleanContent) {
+    throw new Error('Isi catatan tidak boleh kosong.');
+  }
+  const cleanStatus: OwnerNoteStatus = payload.status === 'done' ? 'done' : 'open';
+  const nowIso = new Date().toISOString();
+  const ownerName = (owner.name || owner.email || 'Owner').trim();
+  const noteId = `onote_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const createdNote: OwnerNote = {
+    id: noteId,
+    content: cleanContent,
+    status: cleanStatus,
+    createdAt: nowIso,
+    createdByUid: owner.uid,
+    createdByName: ownerName,
+    updatedAt: nowIso,
+    updatedByUid: owner.uid,
+    updatedByName: ownerName,
+  };
+  const path = `${COLLECTIONS.OWNER_NOTES}/${noteId}`;
+  try {
+    await setDoc(doc(db, COLLECTIONS.OWNER_NOTES, noteId), createdNote);
+    return createdNote;
+  } catch (error) {
+    throwOwnerNotesPermissionMessage(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateOwnerNoteDoc(
+  existing: OwnerNote,
+  payload: OwnerNotePayload,
+  actor: UserProfile | null | undefined
+): Promise<OwnerNote> {
+  const owner = assertActiveOwner(actor, 'mengubah catatan khusus owner');
+  const cleanContent = payload.content.trim().slice(0, 1000);
+  if (!cleanContent) {
+    throw new Error('Isi catatan tidak boleh kosong.');
+  }
+  const cleanStatus: OwnerNoteStatus =
+    payload.status === 'done' ? 'done' : payload.status === 'open' ? 'open' : existing.status;
+  const nowIso = new Date().toISOString();
+  const ownerName = (owner.name || owner.email || 'Owner').trim();
+  const updated: OwnerNote = {
+    ...existing,
+    content: cleanContent,
+    status: cleanStatus,
+    updatedAt: nowIso,
+    updatedByUid: owner.uid,
+    updatedByName: ownerName,
+  };
+  const path = `${COLLECTIONS.OWNER_NOTES}/${existing.id}`;
+  try {
+    await updateDoc(doc(db, COLLECTIONS.OWNER_NOTES, existing.id), {
+      content: updated.content,
+      status: updated.status,
+      updatedAt: updated.updatedAt,
+      updatedByUid: updated.updatedByUid,
+      updatedByName: updated.updatedByName,
+      createdByUid: existing.createdByUid,
+      createdByName: existing.createdByName,
+    });
+    return updated;
+  } catch (error) {
+    throwOwnerNotesPermissionMessage(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteOwnerNoteDoc(
+  noteId: string,
+  actor: UserProfile | null | undefined
+): Promise<void> {
+  assertActiveOwner(actor, 'menghapus catatan khusus owner');
+  const path = `${COLLECTIONS.OWNER_NOTES}/${noteId}`;
+  try {
+    await deleteDoc(doc(db, COLLECTIONS.OWNER_NOTES, noteId));
+  } catch (error) {
+    throwOwnerNotesPermissionMessage(error, OperationType.DELETE, path);
   }
 }
 

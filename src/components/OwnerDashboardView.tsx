@@ -36,6 +36,7 @@ import {
   EmployeeAttendance,
   EmployeeItem,
   MenuItem,
+  OwnerNote,
   Transaction,
   UserProfile,
   WalletItem,
@@ -50,8 +51,10 @@ import {
   formatTimeOnly,
   isSameDay,
 } from '../utils/format';
+import { OwnerNotePayload } from '../lib/firestoreService';
 import { OwnerAccessDenied } from './OwnerAccessDenied';
 import { EditTransactionModal } from './EditTransactionModal';
+import { OwnerNotesSection } from './OwnerNotesSection';
 
 type DashboardPeriod =
   | 'all'
@@ -73,6 +76,10 @@ interface OwnerDashboardViewProps {
   onNavigate: (tab: AppTab) => void;
   onReprintTransaction: (trx: Transaction) => void;
   onUpdateTransaction: (updated: Transaction) => Promise<void>;
+  ownerNotes: OwnerNote[];
+  onCreateOwnerNote: (payload: OwnerNotePayload) => Promise<void>;
+  onUpdateOwnerNote: (existing: OwnerNote, payload: OwnerNotePayload) => Promise<void>;
+  onDeleteOwnerNote: (noteId: string) => Promise<void>;
 }
 
 const PERIOD_OPTIONS: { id: DashboardPeriod; label: string }[] = [
@@ -340,6 +347,10 @@ export function OwnerDashboardView({
   onNavigate,
   onReprintTransaction,
   onUpdateTransaction,
+  ownerNotes,
+  onCreateOwnerNote,
+  onUpdateOwnerNote,
+  onDeleteOwnerNote,
 }: OwnerDashboardViewProps) {
   const now = useMemo(() => new Date(), []);
   const todayKey = useMemo(() => getLocalDateKey(now), [now]);
@@ -953,6 +964,15 @@ export function OwnerDashboardView({
           </div>
         </div>
       </section>
+
+      {/* Owner-only Private Dashboard Notes (isolated ownerNotes collection) */}
+      <OwnerNotesSection
+        ownerNotes={ownerNotes}
+        userProfile={userProfile}
+        onCreateNote={onCreateOwnerNote}
+        onUpdateNote={onUpdateOwnerNote}
+        onDeleteNote={onDeleteOwnerNote}
+      />
 
       {/* Sales Trend Area Chart */}
       <section className="rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-xs sm:p-6">

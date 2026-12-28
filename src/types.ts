@@ -294,6 +294,20 @@ export interface WalletNote {
   updatedByName: string;
 }
 
+export type OwnerNoteStatus = 'open' | 'done';
+
+export interface OwnerNote {
+  id: string;
+  content: string;
+  status: OwnerNoteStatus;
+  createdAt: string;
+  createdByUid: string;
+  createdByName: string;
+  updatedAt: string;
+  updatedByUid: string;
+  updatedByName: string;
+}
+
 export type AuditAction =
   | 'auth.login'
   | 'auth.logout'
@@ -320,6 +334,9 @@ export type AuditAction =
   | 'wallet_note.create'
   | 'wallet_note.update'
   | 'wallet_note.delete'
+  | 'owner_note.create'
+  | 'owner_note.update'
+  | 'owner_note.delete'
   | 'attendance.submit'
   | 'attendance_resubmitted'
   | 'attendance.approve'

@@ -258,6 +258,18 @@ service cloud.firestore {
         && request.resource.data.updatedByUid is string;
     }
 
+    // ---------- Catatan Khusus Owner di Dashboard (Khusus Owner) ----------
+    match /ownerNotes/{noteId} {
+      allow read, delete: if isOwner();
+      allow create, update: if isOwner()
+        && request.resource.data.content is string
+        && request.resource.data.content.size() > 0
+        && request.resource.data.content.size() <= 1000
+        && request.resource.data.status in ['open', 'done']
+        && request.resource.data.createdByUid is string
+        && request.resource.data.updatedByUid is string;
+    }
+
     // ---------- Karyawan & Absensi / Rekap Upah ----------
     // Owner mengelola seluruh data karyawan. Akun kasir hanya bisa membaca baris miliknya sendiri jika linkedUid cocok.
     match /employees/{employeeId} {

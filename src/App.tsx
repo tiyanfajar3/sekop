@@ -36,6 +36,7 @@ import {
   EmployeeWageSettings,
   KasirNote,
   MenuItem,
+  OwnerNote,
   SecuritySettings,
   ThermalPaperSize,
   Transaction,
@@ -84,6 +85,7 @@ import {
   changeOwnPassword,
   createAttendanceSubmissionDoc,
   createKasirNoteDoc,
+  createOwnerNoteDoc,
   createTransactionDoc,
   createWalletMutationDoc,
   createWalletNoteDoc,
@@ -94,6 +96,7 @@ import {
   deleteEmployeeWithAttendance,
   deleteKasirNoteDoc,
   deleteMenuDoc,
+  deleteOwnerNoteDoc,
   deleteTransactionDoc,
   deleteWalletMutationDoc,
   deleteWalletNoteDoc,
@@ -102,6 +105,7 @@ import {
   fetchUserProfile,
   KasirNotePayload,
   logAuditEvent,
+  OwnerNotePayload,
   registerCashierProfileAndEmployeeBatch,
   rejectAttendanceSubmissionDoc,
   renameCategoryWithMenuSync,
@@ -128,6 +132,7 @@ import {
   subscribeMyEmployeeAttendance,
   subscribeMyEmployeeDoc,
   subscribeMyKasirNotes,
+  subscribeOwnerNotes,
   subscribeSecuritySettings,
   subscribeTransactions,
   subscribeUserProfile,
@@ -138,6 +143,7 @@ import {
   updateKasirNoteDoc,
   updateMenuAvailabilityDoc,
   updateMyProfileDoc,
+  updateOwnerNoteDoc,
   updateTransactionDoc,
   updateWalletMutationDoc,
   updateWalletNoteDoc,
@@ -203,6 +209,7 @@ export default function App() {
   const [wallets, setWallets] = useState<WalletItem[]>([]);
   const [walletTransactions, setWalletTransactions] = useState<WalletTransaction[]>([]);
   const [walletNotes, setWalletNotes] = useState<WalletNote[]>([]);
+  const [ownerNotes, setOwnerNotes] = useState<OwnerNote[]>([]);
   const [expenseCategories, setExpenseCategories] = useState<string[]>(() =>
     loadExpenseCategories()
   );
@@ -335,6 +342,7 @@ export default function App() {
         setWallets([]);
         setWalletTransactions([]);
         setWalletNotes([]);
+        setOwnerNotes([]);
         setEmployees([]);
         setEmployeeAttendance([]);
         setCashierUsers([]);
@@ -608,6 +616,7 @@ export default function App() {
       setWallets([]);
       setWalletTransactions([]);
       setWalletNotes([]);
+      setOwnerNotes([]);
       setEmployees([]);
       setEmployeeAttendance([]);
       setCashierUsers([]);
@@ -681,6 +690,14 @@ export default function App() {
       onError: (error) => recordSyncError('walletNotes', error),
     });
 
+    const unsubOwnerNotes = subscribeOwnerNotes({
+      onData: (items, fromCache) => {
+        setOwnerNotes(items);
+        clearSyncError('ownerNotes', fromCache);
+      },
+      onError: (error) => recordSyncError('ownerNotes', error),
+    });
+
     const unsubEmployees = subscribeEmployees({
       onData: (items, fromCache) => {
         setEmployees(items);
@@ -738,6 +755,7 @@ export default function App() {
       unsubWallets();
       unsubMutations();
       unsubWalletNotes();
+      unsubOwnerNotes();
       unsubEmployees();
       unsubAttendance();
       unsubCashierUsers();
@@ -781,6 +799,7 @@ export default function App() {
     setWallets([]);
     setWalletTransactions([]);
     setWalletNotes([]);
+    setOwnerNotes([]);
     setEmployees([]);
     setEmployeeAttendance([]);
     setAttendanceSubmissions([]);
@@ -1483,6 +1502,79 @@ export default function App() {
         targetType: 'walletNotes',
         targetId: noteId,
         summary: `Hapus catatan owner: "${(target?.note || noteId).slice(0, 120)}"`,
+      });
+      showToast('Catatan khusus owner dihapus');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : formatFirebaseErrorMessage(error));
+    }
+  };
+
+  // Owner-only Dashboard Notes CRUD handlers (Firestore ownerNotes + auditLogs)
+  const handleCreateOwnerNote = async (payload: OwnerNotePayload): Promise<void> => {
+    if (!ensureOwnerWritable()) {
+      throw new Error('Aksi ini hanya dapat dilakukan oleh akun Owner.');
+    }
+    const created = await createOwnerNoteDoc(payload, userProfile);
+    setOwnerNotes((prev) =>
+      [created, ...prev.filter((n) => n.id !== created.id)].sort((a, b) => {
+        if (a.status !== b.status) return a.status === 'open' ? -1 : 1;
+        return (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt);
+      })
+    );
+    void logAuditEvent(userProfile, {
+      action: 'owner_note.create',
+      targetType: 'ownerNotes',
+      targetId: created.id,
+      summary: `Tambah catatan dashboard owner (${created.status === 'done' ? 'selesai' : 'belum beres'}): "${created.content.slice(0, 140)}"`,
+    });
+    showToast('Catatan khusus owner ditambahkan');
+  };
+
+  const handleUpdateOwnerNote = async (
+    existing: OwnerNote,
+    payload: OwnerNotePayload
+  ): Promise<void> => {
+    if (!ensureOwnerWritable()) {
+      throw new Error('Aksi ini hanya dapat dilakukan oleh akun Owner.');
+    }
+    const updated = await updateOwnerNoteDoc(existing, payload, userProfile);
+    setOwnerNotes((prev) =>
+      prev
+        .map((n) => (n.id === updated.id ? updated : n))
+        .sort((a, b) => {
+          if (a.status !== b.status) return a.status === 'open' ? -1 : 1;
+          return (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt);
+        })
+    );
+    const statusChanged = existing.status !== updated.status;
+    void logAuditEvent(userProfile, {
+      action: 'owner_note.update',
+      targetType: 'ownerNotes',
+      targetId: updated.id,
+      summary: statusChanged
+        ? `Ubah status catatan owner ke "${updated.status === 'done' ? 'selesai' : 'belum beres'}": "${updated.content.slice(0, 120)}"`
+        : `Edit catatan dashboard owner: "${updated.content.slice(0, 140)}"`,
+    });
+    showToast(
+      statusChanged
+        ? updated.status === 'done'
+          ? 'Catatan ditandai selesai'
+          : 'Catatan dibuka kembali'
+        : 'Catatan khusus owner diperbarui'
+    );
+  };
+
+  const handleDeleteOwnerNote = async (noteId: string): Promise<void> => {
+    if (!ensureOwnerWritable()) return;
+    const target = ownerNotes.find((n) => n.id === noteId);
+    try {
+      await deleteOwnerNoteDoc(noteId, userProfile);
+      setOwnerNotes((prev) => prev.filter((n) => n.id !== noteId));
+      void logAuditEvent(userProfile, {
+        action: 'owner_note.delete',
+        targetType: 'ownerNotes',
+        targetId: noteId,
+        summary: `Hapus catatan dashboard owner: "${(target?.content || noteId).slice(0, 140)}"`,
       });
       showToast('Catatan khusus owner dihapus');
     } catch (error) {
@@ -2347,6 +2439,10 @@ export default function App() {
                 setActiveReceipt({ transaction: trx, mode: 'reprint' })
               }
               onUpdateTransaction={handleUpdateTransaction}
+              ownerNotes={ownerNotes}
+              onCreateOwnerNote={handleCreateOwnerNote}
+              onUpdateOwnerNote={handleUpdateOwnerNote}
+              onDeleteOwnerNote={handleDeleteOwnerNote}
             />
           ) : (
             <OwnerAccessDenied featureName="Dashboard Owner" userProfile={userProfile} />
