@@ -374,14 +374,23 @@ export function EmployeeSelfAttendanceView({
   return (
     <div className="mx-auto w-full max-w-3xl flex-1 px-4 py-6 pb-28 sm:px-6 lg:pb-10">
       <div className="flex flex-col gap-3">
-        <div>
-          <h1 className="font-display text-2xl font-bold tracking-tight text-[#111827] sm:text-3xl">
-            Absen Hari Ini
-          </h1>
-          <p className="mt-1 text-sm text-[#4B5563]">
-            Halo, <strong className="text-[#111827]">{displayName}</strong> ·{' '}
-            {formatFullDateId(todayKey)}
-          </p>
+        <div className="flex items-center gap-3.5">
+          {userProfile.photoUrl && (
+            <img
+              src={userProfile.photoUrl}
+              alt={displayName}
+              className="h-12 w-12 shrink-0 rounded-full border border-[#E5E7EB] object-cover shadow-xs"
+            />
+          )}
+          <div className="min-w-0">
+            <h1 className="font-display text-2xl font-bold tracking-tight text-[#111827] sm:text-3xl">
+              Absen Hari Ini
+            </h1>
+            <p className="mt-0.5 text-sm text-[#4B5563]">
+              Halo, <strong className="text-[#111827]">{displayName}</strong> ·{' '}
+              {formatFullDateId(todayKey)}
+            </p>
+          </div>
         </div>
 
         <MotivationBanner name={userProfile.name} role={userProfile.role} />

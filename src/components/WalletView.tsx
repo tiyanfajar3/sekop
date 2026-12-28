@@ -26,6 +26,7 @@ import {
   UserProfile,
   WalletIconKey,
   WalletItem,
+  WalletNote,
   WalletTransaction,
   WalletTransactionType,
 } from '../types';
@@ -47,10 +48,13 @@ import {
   isSafeImageDataUrl,
 } from '../utils/image';
 import { TablePagination } from './TablePagination';
+import { WalletNotePayload } from '../lib/firestoreService';
+import { WalletNotesSection } from './WalletNotesSection';
 
 interface WalletViewProps {
   wallets: WalletItem[];
   walletTransactions: WalletTransaction[];
+  walletNotes: WalletNote[];
   expenseCategories: string[];
   userProfile: UserProfile | null;
   onAddWallet: (wallet: WalletItem) => void;
@@ -60,6 +64,9 @@ interface WalletViewProps {
   onUpdateWalletTransaction: (trx: WalletTransaction) => void;
   onDeleteWalletTransaction: (trxId: string) => void;
   onAddExpenseCategory: (category: string) => void;
+  onCreateWalletNote: (payload: WalletNotePayload) => Promise<void>;
+  onUpdateWalletNote: (existing: WalletNote, payload: WalletNotePayload) => Promise<void>;
+  onDeleteWalletNote: (noteId: string) => Promise<void>;
 }
 
 function getTodayDateInput(): string {
@@ -99,6 +106,7 @@ interface ComputedWalletStats {
 export function WalletView({
   wallets,
   walletTransactions,
+  walletNotes,
   expenseCategories,
   userProfile,
   onAddWallet,
@@ -108,6 +116,9 @@ export function WalletView({
   onUpdateWalletTransaction,
   onDeleteWalletTransaction,
   onAddExpenseCategory,
+  onCreateWalletNote,
+  onUpdateWalletNote,
+  onDeleteWalletNote,
 }: WalletViewProps) {
   // Active wallet filter ('all' or specific walletId)
   const [selectedWalletFilter, setSelectedWalletFilter] = useState<string>('all');
@@ -826,6 +837,16 @@ export function WalletView({
           )}
         </div>
       </section>
+
+      {/* Catatan Khusus Owner (right below the wallet cards grid) */}
+      <WalletNotesSection
+        wallets={wallets}
+        walletNotes={walletNotes}
+        userProfile={userProfile}
+        onCreateNote={onCreateWalletNote}
+        onUpdateNote={onUpdateWalletNote}
+        onDeleteNote={onDeleteWalletNote}
+      />
 
       {/* Input Pemasukan / Pengeluaran + Mini Calculator */}
       <section className="mt-6 rounded-2xl border border-[#E5E7EB] bg-white p-5 sm:p-6">

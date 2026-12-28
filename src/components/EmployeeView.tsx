@@ -315,10 +315,17 @@ export function EmployeeView({
     }, [attendanceRecords, employees, selectedEmployeeId, dateFilterMode, selectedMonth, startDate, endDate]);
 
   const employeeNameById = useMemo(() => {
+    const cashierByUid = new Map<string, string>();
+    for (const u of cashierUsers) {
+      if (u.name?.trim()) cashierByUid.set(u.uid, u.name.trim());
+    }
     const map = new Map<string, string>();
-    for (const e of employees) map.set(e.id, e.name);
+    for (const e of employees) {
+      const liveName = e.linkedUid ? cashierByUid.get(e.linkedUid) : undefined;
+      map.set(e.id, liveName || e.name);
+    }
     return map;
-  }, [employees]);
+  }, [employees, cashierUsers]);
 
   if (!userProfile || !userProfile.isActive) {
     return <OwnerAccessDenied featureName="Karyawan & Absensi" userProfile={userProfile} />;

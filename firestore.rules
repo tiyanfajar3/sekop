@@ -42,11 +42,61 @@ service cloud.firestore {
 
     // ---------- Profil Role Pengguna (users/{uid}) ----------
     // User selalu boleh membaca profil miliknya sendiri (request.auth.uid == uid).
-    // Owner boleh melihat/mengelola semua profil. User biasa tidak bisa menaikkan role sendiri.
+    // Kasir hanya boleh memperbarui nama, foto profil, socialLinks, & membersihkan mustChangePassword miliknya sendiri.
+    // Owner boleh melihat/mengelola semua profil. User biasa tidak bisa menaikkan role atau status aktif sendiri.
     match /users/{uid} {
       allow get: if isSignedIn() && (request.auth.uid == uid || isOwner());
       allow list: if isOwner();
-      allow create, update, delete: if isOwner();
+      allow create, delete: if isOwner();
+      allow update: if isOwner()
+        || (
+          isSignedIn()
+          && request.auth.uid == uid
+          && resource.data.get('isActive', true) == true
+          && resource.data.get('role', '') in ['kasir', 'owner']
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'name',
+            'photoUrl',
+            'socialLinks',
+            'mustChangePassword',
+            'updatedAt',
+            'updatedBy'
+          ])
+          && request.resource.data.get('role', '') == resource.data.get('role', '')
+          && request.resource.data.get('isActive', true) == resource.data.get('isActive', true)
+          && request.resource.data.get('email', '') == resource.data.get('email', '')
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0
+          && request.resource.data.name.size() <= 80
+          && (
+            !('photoUrl' in request.resource.data)
+            || request.resource.data.photoUrl == null
+            || (
+              request.resource.data.photoUrl is string
+              && request.resource.data.photoUrl.size() <= 200000
+            )
+          )
+          && (
+            !('socialLinks' in request.resource.data)
+            || (
+              request.resource.data.socialLinks is list
+              && request.resource.data.socialLinks.size() <= 10
+            )
+          )
+          && (
+            !('mustChangePassword' in request.resource.data)
+            || request.resource.data.mustChangePassword == false
+            || request.resource.data.mustChangePassword == resource.data.get('mustChangePassword', false)
+          )
+          && (
+            !('updatedAt' in request.resource.data)
+            || request.resource.data.updatedAt is string
+          )
+          && (
+            !('updatedBy' in request.resource.data)
+            || request.resource.data.updatedBy is string
+          )
+        );
     }
 
     // ---------- Kategori Menu ----------
@@ -147,6 +197,41 @@ service cloud.firestore {
             && request.resource.data.proofUrl.size() <= 900000
           )
         );
+    }
+
+    // ---------- Catatan Khusus Owner di Dompet (Khusus Owner) ----------
+    match /walletNotes/{noteId} {
+      allow read, delete: if isOwner();
+      allow create, update: if isOwner()
+        && request.resource.data.note is string
+        && request.resource.data.note.size() > 0
+        && request.resource.data.note.size() <= 500
+        && (
+          !('walletId' in request.resource.data)
+          || request.resource.data.walletId == null
+          || (request.resource.data.walletId is string && request.resource.data.walletId.size() <= 120)
+        )
+        && (
+          !('walletName' in request.resource.data)
+          || request.resource.data.walletName == null
+          || (request.resource.data.walletName is string && request.resource.data.walletName.size() <= 120)
+        )
+        && (
+          !('amount' in request.resource.data)
+          || request.resource.data.amount == null
+          || (request.resource.data.amount is number && request.resource.data.amount >= 0)
+        )
+        && (
+          !('deductedFromWallet' in request.resource.data)
+          || request.resource.data.deductedFromWallet is bool
+        )
+        && (
+          !('linkedMutationId' in request.resource.data)
+          || request.resource.data.linkedMutationId == null
+          || request.resource.data.linkedMutationId is string
+        )
+        && request.resource.data.createdByUid is string
+        && request.resource.data.updatedByUid is string;
     }
 
     // ---------- Karyawan & Absensi / Rekap Upah ----------

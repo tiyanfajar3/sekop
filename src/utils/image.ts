@@ -184,3 +184,65 @@ export function captureSelfieFromVideo(video: HTMLVideoElement): string {
   return lastDataUrl;
 }
 
+const AVATAR_TARGET_MAX_DATA_URL_LENGTH = 110_000; // ~80 KB binary, lightweight inside users/{uid}
+
+/**
+ * Crops an uploaded image File into a centered square avatar and compresses it
+ * into a lightweight JPEG Data URL suitable for storing inside users/{uid}.
+ */
+export async function compressAvatarFileToDataUrl(file: File): Promise<string> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('File foto profil harus berupa gambar (JPG, PNG, atau WebP).');
+  }
+  if (file.size > MAX_SOURCE_BYTES) {
+    throw new Error('Ukuran file foto terlalu besar (maksimal 8 MB).');
+  }
+
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Gagal membaca file foto profil.'));
+      }
+    };
+    reader.onerror = () => reject(new Error('Gagal membaca file foto profil.'));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await loadImageElement(rawDataUrl);
+  const srcSize = Math.min(img.width, img.height);
+  const sx = Math.max(0, Math.floor((img.width - srcSize) / 2));
+  const sy = Math.max(0, Math.floor((img.height - srcSize) / 2));
+
+  const attempts: Array<{ size: number; quality: number }> = [
+    { size: 320, quality: 0.72 },
+    { size: 256, quality: 0.7 },
+    { size: 224, quality: 0.64 },
+    { size: 180, quality: 0.56 },
+  ];
+
+  let compressed = '';
+  for (const attempt of attempts) {
+    const canvas = document.createElement('canvas');
+    canvas.width = attempt.size;
+    canvas.height = attempt.size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Canvas tidak tersedia di browser ini.');
+    }
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, attempt.size, attempt.size);
+    ctx.drawImage(img, sx, sy, srcSize, srcSize, 0, 0, attempt.size, attempt.size);
+    compressed = canvas.toDataURL('image/jpeg', attempt.quality);
+    if (compressed.length <= AVATAR_TARGET_MAX_DATA_URL_LENGTH) {
+      return compressed;
+    }
+  }
+
+  if (compressed.length > 190_000) {
+    throw new Error('Foto profil terlalu besar setelah kompresi. Gunakan gambar lain yang lebih ringan.');
+  }
+  return compressed;
+}

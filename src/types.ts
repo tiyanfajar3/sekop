@@ -113,12 +113,29 @@ export type DateRangeFilter =
 
 export type UserRole = 'owner' | 'kasir';
 
+export type SocialPlatform =
+  | 'Instagram'
+  | 'TikTok'
+  | 'WhatsApp'
+  | 'X'
+  | 'Facebook'
+  | 'LinkedIn'
+  | 'Lainnya';
+
+export interface SocialLinkItem {
+  id: string;
+  platform: SocialPlatform;
+  value: string;
+}
+
 export interface UserProfile {
   uid: string;
   email: string;
   name: string;
   role: UserRole;
   isActive: boolean;
+  photoUrl?: string | null;
+  socialLinks?: SocialLinkItem[];
   mustChangePassword?: boolean;
   resetRequestedAt?: string | null;
   resetRequestedBy?: string | null;
@@ -230,6 +247,22 @@ export interface KasirNote {
   updatedByName: string;
 }
 
+export interface WalletNote {
+  id: string;
+  note: string;
+  walletId: string | null;
+  walletName: string | null;
+  amount: number | null;
+  deductedFromWallet?: boolean;
+  linkedMutationId?: string | null;
+  createdAt: string;
+  createdByUid: string;
+  createdByName: string;
+  updatedAt: string;
+  updatedByUid: string;
+  updatedByName: string;
+}
+
 export type AuditAction =
   | 'auth.login'
   | 'auth.logout'
@@ -250,6 +283,9 @@ export type AuditAction =
   | 'wallet_mutation.create'
   | 'wallet_mutation.update'
   | 'wallet_mutation.delete'
+  | 'wallet_note.create'
+  | 'wallet_note.update'
+  | 'wallet_note.delete'
   | 'attendance.submit'
   | 'attendance.approve'
   | 'attendance.reject'
@@ -268,6 +304,8 @@ export type AuditAction =
   | 'kasir_note.create'
   | 'kasir_note.update'
   | 'kasir_note.delete'
+  | 'password_changed'
+  | 'profile_updated'
   | 'seed.catalog';
 
 export interface AuditLogEntry {

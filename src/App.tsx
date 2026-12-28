@@ -40,6 +40,7 @@ import {
   Transaction,
   UserProfile,
   WalletItem,
+  WalletNote,
   WalletTransaction,
 } from './types';
 import {
@@ -77,10 +78,12 @@ import {
 import {
   approveAttendanceSubmissionBatch,
   CashierRegistrationPayload,
+  changeOwnPassword,
   createAttendanceSubmissionDoc,
   createKasirNoteDoc,
   createTransactionDoc,
   createWalletMutationDoc,
+  createWalletNoteDoc,
   deleteAttendanceDoc,
   deleteAttendanceSubmissionDoc,
   deleteCategoryWithMenuMigration,
@@ -89,6 +92,7 @@ import {
   deleteMenuDoc,
   deleteTransactionDoc,
   deleteWalletMutationDoc,
+  deleteWalletNoteDoc,
   deleteWalletWithMutations,
   fetchUserProfile,
   KasirNotePayload,
@@ -103,6 +107,7 @@ import {
   saveAttendanceSettingsDoc,
   saveSettingsDoc,
   seedSekopCatalogToFirestore,
+  SelfProfileUpdatePayload,
   subscribeAppSettings,
   subscribeAttendanceSettings,
   subscribeAttendanceSubmissions,
@@ -119,16 +124,20 @@ import {
   subscribeTransactions,
   subscribeUserProfile,
   subscribeWalletMutations,
+  subscribeWalletNotes,
   subscribeWallets,
   updateCashierProfileAndWageBatch,
   updateKasirNoteDoc,
   updateMenuAvailabilityDoc,
+  updateMyProfileDoc,
   updateTransactionDoc,
   updateWalletMutationDoc,
+  updateWalletNoteDoc,
   upsertAttendanceDoc,
   upsertCategoryDoc,
   upsertMenuDoc,
   upsertWalletDoc,
+  WalletNotePayload,
 } from './lib/firestoreService';
 import {
   DEFAULT_EMPLOYEE_WAGES,
@@ -146,6 +155,7 @@ import { WalletView } from './components/WalletView';
 import { ReportView } from './components/ReportView';
 import { EmployeeView } from './components/EmployeeView';
 import { SettingsView } from './components/SettingsView';
+import { KasirSettingsView } from './components/KasirSettingsView';
 import { ReceiptModal } from './components/ReceiptModal';
 import { QrisSettingsModal } from './components/QrisSettingsModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
@@ -179,6 +189,7 @@ export default function App() {
   const [transactions, setTransactions] = useState<Transaction[]>(() => loadTransactions());
   const [wallets, setWallets] = useState<WalletItem[]>([]);
   const [walletTransactions, setWalletTransactions] = useState<WalletTransaction[]>([]);
+  const [walletNotes, setWalletNotes] = useState<WalletNote[]>([]);
   const [expenseCategories, setExpenseCategories] = useState<string[]>(() =>
     loadExpenseCategories()
   );
@@ -277,6 +288,7 @@ export default function App() {
         setProfileError(null);
         setWallets([]);
         setWalletTransactions([]);
+        setWalletNotes([]);
         setEmployees([]);
         setEmployeeAttendance([]);
         setCashierUsers([]);
@@ -330,7 +342,12 @@ export default function App() {
             } else {
               hasRedirectedUidRef.current = result.profile.uid;
               setActiveTab((curr) =>
-                curr === 'kasir' || curr === 'pesanan' || curr === 'karyawan' ? curr : 'kasir'
+                curr === 'kasir' ||
+                curr === 'pesanan' ||
+                curr === 'karyawan' ||
+                curr === 'pengaturan'
+                  ? curr
+                  : 'kasir'
               );
             }
           }
@@ -543,6 +560,7 @@ export default function App() {
     if (!uid || !isOwnerRole) {
       setWallets([]);
       setWalletTransactions([]);
+      setWalletNotes([]);
       setEmployees([]);
       setEmployeeAttendance([]);
       setCashierUsers([]);
@@ -607,6 +625,14 @@ export default function App() {
       onError: (error) => recordSyncError('walletMutations', error),
     });
 
+    const unsubWalletNotes = subscribeWalletNotes({
+      onData: (items, fromCache) => {
+        setWalletNotes(items);
+        clearSyncError('walletNotes', fromCache);
+      },
+      onError: (error) => recordSyncError('walletNotes', error),
+    });
+
     const unsubEmployees = subscribeEmployees({
       onData: (items, fromCache) => {
         setEmployees(items);
@@ -652,6 +678,7 @@ export default function App() {
     return () => {
       unsubWallets();
       unsubMutations();
+      unsubWalletNotes();
       unsubEmployees();
       unsubAttendance();
       unsubCashierUsers();
@@ -693,6 +720,7 @@ export default function App() {
     setQrisModalOpen(false);
     setWallets([]);
     setWalletTransactions([]);
+    setWalletNotes([]);
     setEmployees([]);
     setEmployeeAttendance([]);
     setAttendanceSubmissions([]);
@@ -723,7 +751,12 @@ export default function App() {
             setActiveTab(result.profile.role === 'owner' ? 'dashboard' : 'kasir');
           } else if (result.profile.role !== 'owner') {
             setActiveTab((curr) =>
-              curr === 'kasir' || curr === 'pesanan' || curr === 'karyawan' ? curr : 'kasir'
+              curr === 'kasir' ||
+              curr === 'pesanan' ||
+              curr === 'karyawan' ||
+              curr === 'pengaturan'
+                ? curr
+                : 'kasir'
             );
           }
         }
@@ -1221,6 +1254,78 @@ export default function App() {
       .catch((error) => showToast(formatFirebaseErrorMessage(error)));
   };
 
+  // Owner-only Wallet Notes CRUD handlers (Firestore walletNotes + auditLogs)
+  const handleCreateWalletNote = async (payload: WalletNotePayload): Promise<void> => {
+    if (!ensureOwnerWritable()) {
+      throw new Error('Aksi ini hanya dapat dilakukan oleh akun Owner.');
+    }
+    const { note, createdMutation } = await createWalletNoteDoc(payload, userProfile);
+    setWalletNotes((prev) => [note, ...prev.filter((n) => n.id !== note.id)]);
+    if (createdMutation) {
+      setWalletTransactions((prev) => {
+        const next = [createdMutation, ...prev.filter((t) => t.id !== createdMutation.id)];
+        saveWalletTransactions(next);
+        return next;
+      });
+    }
+    const refParts = [
+      note.walletName ? `Dompet: ${note.walletName}` : null,
+      note.amount !== null ? `Rp ${Math.round(note.amount).toLocaleString('id-ID')}` : null,
+      createdMutation ? '(potong saldo)' : null,
+    ].filter(Boolean);
+    void logAuditEvent(userProfile, {
+      action: 'wallet_note.create',
+      targetType: 'walletNotes',
+      targetId: note.id,
+      summary: `Tambah catatan owner: "${note.note.slice(0, 120)}"${refParts.length ? ` · ${refParts.join(' ')}` : ''}`,
+    });
+    showToast(
+      createdMutation
+        ? 'Catatan disimpan & saldo dompet terpotong'
+        : 'Catatan khusus owner disimpan'
+    );
+  };
+
+  const handleUpdateWalletNote = async (
+    existing: WalletNote,
+    payload: WalletNotePayload
+  ): Promise<void> => {
+    if (!ensureOwnerWritable()) {
+      throw new Error('Aksi ini hanya dapat dilakukan oleh akun Owner.');
+    }
+    const updated = await updateWalletNoteDoc(existing, payload, userProfile);
+    setWalletNotes((prev) =>
+      prev
+        .map((n) => (n.id === updated.id ? updated : n))
+        .sort((a, b) => (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt))
+    );
+    void logAuditEvent(userProfile, {
+      action: 'wallet_note.update',
+      targetType: 'walletNotes',
+      targetId: updated.id,
+      summary: `Edit catatan owner: "${updated.note.slice(0, 120)}"${updated.walletName ? ` · ${updated.walletName}` : ''}${updated.amount !== null ? ` · Rp ${Math.round(updated.amount).toLocaleString('id-ID')}` : ''}`,
+    });
+    showToast('Catatan khusus owner diperbarui');
+  };
+
+  const handleDeleteWalletNote = async (noteId: string): Promise<void> => {
+    if (!ensureOwnerWritable()) return;
+    const target = walletNotes.find((n) => n.id === noteId);
+    try {
+      await deleteWalletNoteDoc(noteId, userProfile);
+      setWalletNotes((prev) => prev.filter((n) => n.id !== noteId));
+      void logAuditEvent(userProfile, {
+        action: 'wallet_note.delete',
+        targetType: 'walletNotes',
+        targetId: noteId,
+        summary: `Hapus catatan owner: "${(target?.note || noteId).slice(0, 120)}"`,
+      });
+      showToast('Catatan khusus owner dihapus');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : formatFirebaseErrorMessage(error));
+    }
+  };
+
   // Employee & Attendance CRUD handlers (Owner only -> Firestore + local cache)
   const handleRegisterCashier = async (
     payload: CashierRegistrationPayload
@@ -1659,6 +1764,53 @@ export default function App() {
       .catch((error) => showToast(formatFirebaseErrorMessage(error)));
   };
 
+  // Self-service Kasir Profile & Password handlers (isolated to own users/{uid})
+  const handleUpdateMyProfile = async (payload: SelfProfileUpdatePayload): Promise<void> => {
+    if (!userProfile || !userProfile.isActive) {
+      const msg = 'Sesi akun tidak aktif.';
+      showToast(msg);
+      throw new Error(msg);
+    }
+    try {
+      const saved = await updateMyProfileDoc(userProfile, payload);
+      setUserProfile((prev) =>
+        prev
+          ? {
+              ...prev,
+              name: saved.name,
+              photoUrl: saved.photoUrl,
+              socialLinks: saved.socialLinks,
+            }
+          : prev
+      );
+      showToast('Profil akun berhasil diperbarui');
+    } catch (error) {
+      const msg =
+        error instanceof Error ? error.message : 'Gagal menyimpan profil ke Firestore.';
+      showToast(msg);
+      throw error instanceof Error ? error : new Error(msg);
+    }
+  };
+
+  const handleChangeOwnPassword = async (
+    currentPassword: string,
+    newPassword: string
+  ): Promise<void> => {
+    if (!userProfile || !userProfile.isActive) {
+      throw new Error('Sesi akun tidak aktif.');
+    }
+    await changeOwnPassword(userProfile, currentPassword, newPassword);
+    setUserProfile((prev) =>
+      prev
+        ? {
+            ...prev,
+            mustChangePassword: false,
+          }
+        : prev
+    );
+    showToast('Password akun berhasil diperbarui');
+  };
+
   // First screen gate: single-step Firebase Auth Email/Password + users/{uid} role check
   if (!firebaseUser || !isStaffActive) {
     return (
@@ -1690,6 +1842,7 @@ export default function App() {
         { id: 'kasir', label: 'Kasir' },
         { id: 'pesanan', label: 'Pesanan' },
         { id: 'karyawan', label: 'Karyawan' },
+        { id: 'pengaturan', label: 'Pengaturan' },
       ];
 
   const syncErrorEntries = Object.entries(syncErrors);
@@ -1804,12 +1957,21 @@ export default function App() {
             <PWAInstallButton />
 
             {userProfile?.name && (
-              <span
-                className="hidden max-w-[140px] truncate text-xs font-semibold text-[#374151] lg:inline"
+              <div
+                className="flex items-center gap-2"
                 title={`${userProfile.name} (${userProfile.role})`}
               >
-                {userProfile.name}
-              </span>
+                {userProfile.photoUrl && (
+                  <img
+                    src={userProfile.photoUrl}
+                    alt={userProfile.name}
+                    className="h-7 w-7 shrink-0 rounded-full border border-[#E5E7EB] object-cover"
+                  />
+                )}
+                <span className="hidden max-w-[140px] truncate text-xs font-semibold text-[#374151] lg:inline">
+                  {userProfile.name}
+                </span>
+              </div>
             )}
 
             <span
@@ -1855,11 +2017,18 @@ export default function App() {
           role="status"
           className="no-print border-b border-[#FDE68A] bg-[#FFFBEB] px-4 py-2 text-xs font-medium text-[#92400E] print:hidden"
         >
-          <div className="mx-auto flex max-w-[1440px] items-center justify-center gap-2 text-center">
+          <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-center gap-2 text-center">
             <KeyRound className="h-3.5 w-3.5 shrink-0" />
             <span>
-              Owner meminta Anda mengganti password akun. Segera hubungi Owner untuk pembaruan keamanan akun.
+              Owner meminta Anda mengganti password akun demi keamanan.
             </span>
+            <button
+              type="button"
+              onClick={() => setActiveTab('pengaturan')}
+              className="inline-flex min-h-[24px] items-center rounded-md border border-[#D97706] bg-white px-2 text-[11px] font-semibold text-[#92400E] transition-colors hover:bg-[#FEF3C7]"
+            >
+              Ganti sekarang
+            </button>
           </div>
         </div>
       )}
@@ -1985,6 +2154,7 @@ export default function App() {
           <WalletView
             wallets={wallets}
             walletTransactions={walletTransactions}
+            walletNotes={walletNotes}
             expenseCategories={expenseCategories}
             userProfile={userProfile}
             onAddWallet={handleAddWallet}
@@ -1994,6 +2164,9 @@ export default function App() {
             onUpdateWalletTransaction={handleUpdateWalletTransaction}
             onDeleteWalletTransaction={handleDeleteWalletTransaction}
             onAddExpenseCategory={handleAddExpenseCategory}
+            onCreateWalletNote={handleCreateWalletNote}
+            onUpdateWalletNote={handleUpdateWalletNote}
+            onDeleteWalletNote={handleDeleteWalletNote}
           />
         )}
 
@@ -2049,9 +2222,16 @@ export default function App() {
               onCreateKasirNote={handleCreateKasirNote}
               onUpdateKasirNote={handleUpdateKasirNote}
               onDeleteKasirNote={handleDeleteKasirNote}
+              onCopyRules={() => void handleCopyRules()}
+            />
+          ) : userProfile && userProfile.isActive && userProfile.role === 'kasir' ? (
+            <KasirSettingsView
+              userProfile={userProfile}
+              onUpdateProfile={handleUpdateMyProfile}
+              onChangePassword={handleChangeOwnPassword}
             />
           ) : (
-            <OwnerAccessDenied featureName="Pengaturan Owner" userProfile={userProfile} />
+            <OwnerAccessDenied featureName="Pengaturan" userProfile={userProfile} />
           ))}
       </main>
 
@@ -2062,7 +2242,7 @@ export default function App() {
       >
         <div
           className={`grid h-16 items-center ${
-            isOwnerRole ? 'grid-cols-7' : 'grid-cols-3'
+            isOwnerRole ? 'grid-cols-7' : 'grid-cols-4'
           }`}
         >
           {isOwnerRole && (
@@ -2152,16 +2332,28 @@ export default function App() {
             </>
           )}
           {!isOwnerRole && (
-            <button
-              type="button"
-              onClick={() => setActiveTab('karyawan')}
-              className={`flex h-full flex-col items-center justify-center gap-0.5 transition-colors ${
-                activeTab === 'karyawan' ? 'text-[#0F766E]' : 'text-[#6B7280]'
-              }`}
-            >
-              <Users className="h-5 w-5" />
-              <span className="text-[10px] font-semibold">Karyawan</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setActiveTab('karyawan')}
+                className={`flex h-full flex-col items-center justify-center gap-0.5 transition-colors ${
+                  activeTab === 'karyawan' ? 'text-[#0F766E]' : 'text-[#6B7280]'
+                }`}
+              >
+                <Users className="h-5 w-5" />
+                <span className="text-[10px] font-semibold">Karyawan</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('pengaturan')}
+                className={`flex h-full flex-col items-center justify-center gap-0.5 transition-colors ${
+                  activeTab === 'pengaturan' ? 'text-[#0F766E]' : 'text-[#6B7280]'
+                }`}
+              >
+                <Settings className="h-5 w-5" />
+                <span className="text-[10px] font-semibold">Pengaturan</span>
+              </button>
+            </>
           )}
         </div>
       </nav>

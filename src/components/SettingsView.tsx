@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   ClipboardList,
   Clock,
+  Copy,
   Info,
   KeyRound,
   Loader2,
@@ -48,6 +49,7 @@ interface SettingsViewProps {
   onCreateKasirNote: (payload: KasirNotePayload) => Promise<void>;
   onUpdateKasirNote: (existing: KasirNote, payload: KasirNotePayload) => Promise<void>;
   onDeleteKasirNote: (noteId: string) => Promise<void>;
+  onCopyRules?: () => void;
 }
 
 const ACTION_LABELS: Record<AuditAction, { label: string; group: string; badge: string }> = {
@@ -70,6 +72,9 @@ const ACTION_LABELS: Record<AuditAction, { label: string; group: string; badge: 
   'wallet_mutation.create': { label: 'Catat Mutasi', group: 'Dompet & Mutasi', badge: 'bg-[#ECFDF5] text-[#047857]' },
   'wallet_mutation.update': { label: 'Edit Mutasi', group: 'Dompet & Mutasi', badge: 'bg-[#FFFBEB] text-[#B45309]' },
   'wallet_mutation.delete': { label: 'Hapus Mutasi', group: 'Dompet & Mutasi', badge: 'bg-[#FEF2F2] text-[#B91C1C]' },
+  'wallet_note.create': { label: 'Buat Catatan Dompet', group: 'Dompet & Mutasi', badge: 'bg-[#F0FDFA] text-[#0F766E]' },
+  'wallet_note.update': { label: 'Edit Catatan Dompet', group: 'Dompet & Mutasi', badge: 'bg-[#EFF6FF] text-[#1D4ED8]' },
+  'wallet_note.delete': { label: 'Hapus Catatan Dompet', group: 'Dompet & Mutasi', badge: 'bg-[#FEF2F2] text-[#B91C1C]' },
   'attendance.submit': { label: 'Ajukan Absen', group: 'Absensi & Upah', badge: 'bg-[#F0FDFA] text-[#0F766E]' },
   'attendance.approve': { label: 'Setujui Absen', group: 'Absensi & Upah', badge: 'bg-[#ECFDF5] text-[#047857]' },
   'attendance.reject': { label: 'Tolak Absen', group: 'Absensi & Upah', badge: 'bg-[#FEF2F2] text-[#B91C1C]' },
@@ -88,6 +93,8 @@ const ACTION_LABELS: Record<AuditAction, { label: string; group: string; badge: 
   'kasir_note.create': { label: 'Buat Catatan', group: 'Catatan Kasir', badge: 'bg-[#F0FDFA] text-[#0F766E]' },
   'kasir_note.update': { label: 'Edit Catatan', group: 'Catatan Kasir', badge: 'bg-[#EFF6FF] text-[#1D4ED8]' },
   'kasir_note.delete': { label: 'Hapus Catatan', group: 'Catatan Kasir', badge: 'bg-[#FEF2F2] text-[#B91C1C]' },
+  password_changed: { label: 'Ganti Password', group: 'Autentikasi', badge: 'bg-[#ECFDF5] text-[#047857]' },
+  profile_updated: { label: 'Edit Profil', group: 'Akun Kasir', badge: 'bg-[#F0FDFA] text-[#0F766E]' },
   'seed.catalog': { label: 'Seed Katalog', group: 'Sistem', badge: 'bg-[#F3F4F6] text-[#374151]' },
 };
 
@@ -121,6 +128,7 @@ export function SettingsView({
   onCreateKasirNote,
   onUpdateKasirNote,
   onDeleteKasirNote,
+  onCopyRules,
 }: SettingsViewProps) {
   const [section, setSection] = useState<SettingsSection>('accounts');
 
@@ -324,6 +332,17 @@ export function SettingsView({
               Kelola akun kasir, catatan dashboard kasir, dan pantau audit log seluruh aktivitas akun.
             </p>
           </div>
+          {onCopyRules && (
+            <button
+              type="button"
+              onClick={onCopyRules}
+              className="inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-3.5 text-xs font-semibold text-[#111827] transition-colors hover:bg-[#F3F4F6] active:scale-[0.98]"
+              title="Salin isi firestore.rules terbaru untuk dipublikasikan di Firebase Console"
+            >
+              <Copy className="h-3.5 w-3.5 text-[#0F766E]" />
+              <span>Salin Firestore Rules</span>
+            </button>
+          )}
         </div>
 
         {/* Sub-tab Switcher */}

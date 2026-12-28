@@ -14,6 +14,11 @@ import {
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
+import {
+  EmailAuthProvider,
+  reauthenticateWithCredential,
+  updatePassword,
+} from 'firebase/auth';
 import { auth, db, OperationType, buildFirestoreErrorInfo } from './firebase';
 import {
   AppSettingsDoc,
@@ -28,10 +33,13 @@ import {
   KasirNotePriority,
   KasirNoteTarget,
   MenuItem,
+  SocialLinkItem,
+  SocialPlatform,
   Transaction,
   UserProfile,
   UserRole,
   WalletItem,
+  WalletNote,
   WalletTransaction,
 } from '../types';
 import {
@@ -49,6 +57,7 @@ export const COLLECTIONS = {
   TRANSACTIONS: 'transactions',
   WALLETS: 'wallets',
   WALLET_MUTATIONS: 'walletMutations',
+  WALLET_NOTES: 'walletNotes',
   EMPLOYEES: 'employees',
   EMPLOYEE_ATTENDANCE: 'employeeAttendance',
   ATTENDANCE_SUBMISSIONS: 'attendanceSubmissions',
@@ -100,6 +109,8 @@ export async function fetchUserProfile(uid: string): Promise<UserProfileResult> 
         name: typeof data.name === 'string' && data.name.trim() ? data.name.trim() : 'Pengguna',
         role: normalizedRole,
         isActive: data.isActive !== false,
+        photoUrl: readNormalizedAvatar(data),
+        socialLinks: normalizeSocialLinks(data.socialLinks),
         mustChangePassword: data.mustChangePassword === true,
         resetRequestedAt:
           typeof data.resetRequestedAt === 'string' ? data.resetRequestedAt : null,
@@ -144,6 +155,8 @@ export function subscribeUserProfile(
                 : 'Pengguna',
             role: normalizedRole,
             isActive: data.isActive !== false,
+            photoUrl: readNormalizedAvatar(data),
+            socialLinks: normalizeSocialLinks(data.socialLinks),
             mustChangePassword: data.mustChangePassword === true,
             resetRequestedAt:
               typeof data.resetRequestedAt === 'string' ? data.resetRequestedAt : null,
@@ -1126,6 +1139,8 @@ export function subscribeCashierUsers({
                 : 'Kasir',
             role: 'kasir' as UserRole,
             isActive: data.isActive !== false,
+            photoUrl: readNormalizedAvatar(data),
+            socialLinks: normalizeSocialLinks(data.socialLinks),
             mustChangePassword: data.mustChangePassword === true,
             resetRequestedAt:
               typeof data.resetRequestedAt === 'string' ? data.resetRequestedAt : null,
@@ -1748,5 +1763,435 @@ export async function resetCashierPasswordOrFallback(
   } catch (error) {
     logAndExtract(error, OperationType.UPDATE, path);
     throw error;
+  }
+}
+
+// ---------- Self-Service Profile & Password (users/{uid}) ----------
+
+const VALID_SOCIAL_PLATFORMS: SocialPlatform[] = [
+  'Instagram',
+  'TikTok',
+  'WhatsApp',
+  'X',
+  'Facebook',
+  'LinkedIn',
+  'Lainnya',
+];
+
+function normalizeAvatarUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (
+    trimmed.startsWith('data:image/jpeg;base64,') ||
+    trimmed.startsWith('data:image/png;base64,') ||
+    trimmed.startsWith('data:image/webp;base64,')
+  ) {
+    return trimmed.length <= 200_000 ? trimmed : null;
+  }
+  if (/^https:\/\//i.test(trimmed) && trimmed.length <= 2000) {
+    try {
+      const parsed = new URL(trimmed);
+      return parsed.protocol === 'https:' ? parsed.toString() : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function readNormalizedAvatar(data: unknown): string | null {
+  if (!data || typeof data !== 'object') return null;
+  const rec = data as { photoUrl?: unknown; avatarUrl?: unknown };
+  return normalizeAvatarUrl(rec.photoUrl) ?? normalizeAvatarUrl(rec.avatarUrl);
+}
+
+function normalizeSocialLinks(raw: unknown): SocialLinkItem[] {
+  if (!Array.isArray(raw)) return [];
+  const result: SocialLinkItem[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Partial<SocialLinkItem>;
+    const rawPlatform = typeof obj.platform === 'string' ? obj.platform : 'Lainnya';
+    const platform: SocialPlatform = VALID_SOCIAL_PLATFORMS.includes(
+      rawPlatform as SocialPlatform
+    )
+      ? (rawPlatform as SocialPlatform)
+      : 'Lainnya';
+    const value = typeof obj.value === 'string' ? obj.value.trim().slice(0, 200) : '';
+    if (!value) continue;
+    // Disallow dangerous URI schemes inside stored social links
+    if (/^(javascript|data|vbscript):/i.test(value)) continue;
+    const id =
+      typeof obj.id === 'string' && obj.id.trim()
+        ? obj.id.trim()
+        : `soc_${result.length}_${Date.now()}`;
+    result.push({ id, platform, value });
+    if (result.length >= 10) break;
+  }
+  return result;
+}
+
+export interface SelfProfileUpdatePayload {
+  name: string;
+  photoUrl: string | null;
+  socialLinks: SocialLinkItem[];
+}
+
+export async function updateMyProfileDoc(
+  actor: UserProfile | null | undefined,
+  payload: SelfProfileUpdatePayload
+): Promise<{ name: string; photoUrl: string | null; socialLinks: SocialLinkItem[] }> {
+  const staff = assertActiveStaff(actor, 'memperbarui profil akun');
+  if (!auth.currentUser || auth.currentUser.uid !== staff.uid) {
+    throw new Error('Sesi akun tidak cocok. Silakan login ulang.');
+  }
+
+  const cleanName = payload.name.trim().slice(0, 80);
+  if (!cleanName) {
+    throw new Error('Nama lengkap tidak boleh kosong.');
+  }
+
+  const cleanPhotoUrl = normalizeAvatarUrl(payload.photoUrl);
+  if (payload.photoUrl && !cleanPhotoUrl) {
+    throw new Error('Format foto profil tidak valid atau melebihi batas ukuran (maks. 200 KB).');
+  }
+
+  const cleanLinks = normalizeSocialLinks(payload.socialLinks);
+  const nowIso = new Date().toISOString();
+  const path = `${COLLECTIONS.USERS}/${staff.uid}`;
+
+  try {
+    await updateDoc(doc(db, COLLECTIONS.USERS, staff.uid), {
+      name: cleanName,
+      photoUrl: cleanPhotoUrl,
+      socialLinks: cleanLinks,
+      updatedAt: nowIso,
+      updatedBy: staff.email || cleanName,
+    });
+    const updatedActor: UserProfile = {
+      ...staff,
+      name: cleanName,
+      photoUrl: cleanPhotoUrl,
+      socialLinks: cleanLinks,
+    };
+    await logAuditEvent(updatedActor, {
+      action: 'profile_updated',
+      targetType: 'users',
+      targetId: staff.uid,
+      summary: `Memperbarui profil akun "${cleanName}" (${cleanLinks.length} tautan sosial media)`,
+    });
+    return {
+      name: cleanName,
+      photoUrl: cleanPhotoUrl,
+      socialLinks: cleanLinks,
+    };
+  } catch (error) {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : '';
+    const msg = error instanceof Error ? error.message : String(error);
+    if (code === 'permission-denied' || msg.includes('Missing or insufficient permissions')) {
+      console.warn('Profile update blocked by Firestore Rules:', path);
+      throw new Error(
+        'Izin Firestore untuk mengubah profil sendiri belum aktif di project sekop-f4079. Minta Owner membuka menu Pengaturan → klik "Salin Firestore Rules" → tempel & Publish di Firebase Console (Firestore Database → Rules).'
+      );
+    }
+    logAndExtract(error, OperationType.UPDATE, path);
+    throw error;
+  }
+}
+
+export async function changeOwnPassword(
+  actor: UserProfile | null | undefined,
+  currentPassword: string,
+  newPassword: string
+): Promise<void> {
+  const staff = assertActiveStaff(actor, 'mengganti password akun');
+  const currentUser = auth.currentUser;
+  if (!currentUser || currentUser.uid !== staff.uid || !currentUser.email) {
+    throw new Error('Sesi login tidak ditemukan. Silakan login ulang lalu coba lagi.');
+  }
+  if (!currentPassword) {
+    throw new Error('Masukkan password saat ini terlebih dahulu.');
+  }
+  if (newPassword.length < 6) {
+    throw new Error('Password baru minimal 6 karakter.');
+  }
+  if (newPassword === currentPassword) {
+    throw new Error('Password baru tidak boleh sama dengan password saat ini.');
+  }
+
+  try {
+    const credential = EmailAuthProvider.credential(currentUser.email, currentPassword);
+    await reauthenticateWithCredential(currentUser, credential);
+    await updatePassword(currentUser, newPassword);
+  } catch (error) {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : '';
+    if (code === 'auth/wrong-password' || code === 'auth/invalid-credential') {
+      throw new Error('Password saat ini tidak sesuai. Periksa kembali lalu coba lagi.');
+    }
+    if (code === 'auth/weak-password') {
+      throw new Error('Password baru terlalu lemah. Gunakan minimal 6 karakter.');
+    }
+    if (code === 'auth/requires-recent-login') {
+      throw new Error('Sesi login terlalu lama. Silakan logout lalu login kembali.');
+    }
+    if (code === 'auth/too-many-requests') {
+      throw new Error('Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi.');
+    }
+    throw new Error(
+      error instanceof Error ? error.message : 'Gagal mengganti password akun.'
+    );
+  }
+
+  const nowIso = new Date().toISOString();
+  try {
+    await updateDoc(doc(db, COLLECTIONS.USERS, staff.uid), {
+      mustChangePassword: false,
+      updatedAt: nowIso,
+      updatedBy: staff.email || staff.name,
+    });
+  } catch (error) {
+    console.warn(
+      'Unable to clear mustChangePassword flag:',
+      error instanceof Error ? error.message : String(error)
+    );
+  }
+
+  await logAuditEvent(staff, {
+    action: 'password_changed',
+    targetType: 'users',
+    targetId: staff.uid,
+    summary: `Akun "${staff.name}" (${staff.role}) mengganti password sendiri`,
+  });
+}
+
+// ---------- Owner-only Wallet Notes (walletNotes/{noteId}) ----------
+
+function normalizeWalletNote(id: string, raw: Partial<WalletNote>): WalletNote {
+  const walletId =
+    typeof raw.walletId === 'string' && raw.walletId.trim() ? raw.walletId.trim() : null;
+  const walletName =
+    typeof raw.walletName === 'string' && raw.walletName.trim()
+      ? raw.walletName.trim().slice(0, 120)
+      : null;
+  const amount =
+    typeof raw.amount === 'number' && Number.isFinite(raw.amount) && raw.amount >= 0
+      ? raw.amount
+      : null;
+  const nowIso = new Date().toISOString();
+  return {
+    id,
+    note: typeof raw.note === 'string' ? raw.note.trim() : '',
+    walletId,
+    walletName,
+    amount,
+    deductedFromWallet: raw.deductedFromWallet === true,
+    linkedMutationId:
+      typeof raw.linkedMutationId === 'string' && raw.linkedMutationId.trim()
+        ? raw.linkedMutationId.trim()
+        : null,
+    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : nowIso,
+    createdByUid: typeof raw.createdByUid === 'string' ? raw.createdByUid : '',
+    createdByName:
+      typeof raw.createdByName === 'string' && raw.createdByName.trim()
+        ? raw.createdByName.trim()
+        : 'Owner',
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : nowIso,
+    updatedByUid: typeof raw.updatedByUid === 'string' ? raw.updatedByUid : '',
+    updatedByName:
+      typeof raw.updatedByName === 'string' && raw.updatedByName.trim()
+        ? raw.updatedByName.trim()
+        : 'Owner',
+  };
+}
+
+export function subscribeWalletNotes({
+  onData,
+  onError,
+}: SnapshotCallbacks<WalletNote>): Unsubscribe {
+  const path = COLLECTIONS.WALLET_NOTES;
+  const q = query(collection(db, path), limit(300));
+  return onSnapshot(
+    q,
+    { includeMetadataChanges: true },
+    (snap) => {
+      const list = snap.docs
+        .map((d) => normalizeWalletNote(d.id, d.data() as Partial<WalletNote>))
+        .sort((a, b) => (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt));
+      onData(list, snap.metadata.fromCache);
+    },
+    (error) => {
+      const msg = logAndExtract(error, OperationType.LIST, path);
+      onError(error, msg);
+    }
+  );
+}
+
+export interface WalletNotePayload {
+  note: string;
+  walletId: string | null;
+  walletName: string | null;
+  amount: number | null;
+  deductFromWallet?: boolean;
+}
+
+function throwWalletNotesPermissionMessage(error: unknown, op: OperationType, path: string): never {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code)
+      : '';
+  const msg = error instanceof Error ? error.message : String(error);
+  if (code === 'permission-denied' || msg.includes('Missing or insufficient permissions')) {
+    console.warn('Wallet note operation blocked by Firestore Rules:', path);
+    throw new Error(
+      'Izin koleksi walletNotes belum aktif di project sekop-f4079. Klik "Salin Firestore Rules" di menu Pengaturan Owner, lalu tempel & Publish di Firebase Console (Firestore Database → Rules).'
+    );
+  }
+  logAndExtract(error, op, path);
+  throw error;
+}
+
+function getLocalTodayKey(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export async function createWalletNoteDoc(
+  payload: WalletNotePayload,
+  actor: UserProfile | null | undefined
+): Promise<{ note: WalletNote; createdMutation: WalletTransaction | null }> {
+  const owner = assertActiveOwner(actor, 'menambah catatan khusus owner');
+  const cleanNote = payload.note.trim().slice(0, 500);
+  if (!cleanNote) {
+    throw new Error('Isi catatan tidak boleh kosong.');
+  }
+  const cleanWalletId = payload.walletId?.trim() || null;
+  const cleanWalletName = cleanWalletId ? payload.walletName?.trim().slice(0, 120) || null : null;
+  const cleanAmount =
+    typeof payload.amount === 'number' && Number.isFinite(payload.amount) && payload.amount > 0
+      ? Math.round(payload.amount)
+      : null;
+  const shouldDeduct = Boolean(payload.deductFromWallet && cleanWalletId && cleanAmount);
+
+  const nowIso = new Date().toISOString();
+  const ownerName = (owner.name || owner.email || 'Owner').trim();
+  const noteId = `wnote_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const mutationId = shouldDeduct
+    ? `wtrx_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+    : null;
+
+  const createdNote: WalletNote = {
+    id: noteId,
+    note: cleanNote,
+    walletId: cleanWalletId,
+    walletName: cleanWalletName,
+    amount: cleanAmount,
+    deductedFromWallet: shouldDeduct,
+    linkedMutationId: mutationId,
+    createdAt: nowIso,
+    createdByUid: owner.uid,
+    createdByName: ownerName,
+    updatedAt: nowIso,
+    updatedByUid: owner.uid,
+    updatedByName: ownerName,
+  };
+
+  let createdMutation: WalletTransaction | null = null;
+  const notePath = `${COLLECTIONS.WALLET_NOTES}/${noteId}`;
+
+  try {
+    if (shouldDeduct && mutationId && cleanWalletId && cleanAmount) {
+      createdMutation = {
+        id: mutationId,
+        walletId: cleanWalletId,
+        type: 'expense',
+        amount: cleanAmount,
+        expenseCategory: 'Catatan Owner',
+        incomeSource: '',
+        date: getLocalTodayKey(),
+        note: `[Catatan Owner] ${cleanNote}`,
+        createdAt: nowIso,
+      };
+      const batch = writeBatch(db);
+      batch.set(doc(db, COLLECTIONS.WALLET_NOTES, noteId), createdNote);
+      batch.set(doc(db, COLLECTIONS.WALLET_MUTATIONS, mutationId), createdMutation);
+      await batch.commit();
+    } else {
+      await setDoc(doc(db, COLLECTIONS.WALLET_NOTES, noteId), createdNote);
+    }
+    return { note: createdNote, createdMutation };
+  } catch (error) {
+    throwWalletNotesPermissionMessage(error, OperationType.CREATE, notePath);
+  }
+}
+
+export async function updateWalletNoteDoc(
+  existing: WalletNote,
+  payload: WalletNotePayload,
+  actor: UserProfile | null | undefined
+): Promise<WalletNote> {
+  const owner = assertActiveOwner(actor, 'mengubah catatan khusus owner');
+  const cleanNote = payload.note.trim().slice(0, 500);
+  if (!cleanNote) {
+    throw new Error('Isi catatan tidak boleh kosong.');
+  }
+  const cleanWalletId = payload.walletId?.trim() || null;
+  const cleanWalletName = cleanWalletId ? payload.walletName?.trim().slice(0, 120) || null : null;
+  const cleanAmount =
+    typeof payload.amount === 'number' && Number.isFinite(payload.amount) && payload.amount > 0
+      ? Math.round(payload.amount)
+      : null;
+
+  const nowIso = new Date().toISOString();
+  const ownerName = (owner.name || owner.email || 'Owner').trim();
+  const updated: WalletNote = {
+    ...existing,
+    note: cleanNote,
+    walletId: cleanWalletId,
+    walletName: cleanWalletName,
+    amount: cleanAmount,
+    updatedAt: nowIso,
+    updatedByUid: owner.uid,
+    updatedByName: ownerName,
+  };
+
+  const path = `${COLLECTIONS.WALLET_NOTES}/${existing.id}`;
+  try {
+    await updateDoc(doc(db, COLLECTIONS.WALLET_NOTES, existing.id), {
+      note: updated.note,
+      walletId: updated.walletId,
+      walletName: updated.walletName,
+      amount: updated.amount,
+      updatedAt: updated.updatedAt,
+      updatedByUid: updated.updatedByUid,
+      updatedByName: updated.updatedByName,
+      createdByUid: existing.createdByUid,
+      createdByName: existing.createdByName,
+    });
+    return updated;
+  } catch (error) {
+    throwWalletNotesPermissionMessage(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteWalletNoteDoc(
+  noteId: string,
+  actor: UserProfile | null | undefined
+): Promise<void> {
+  assertActiveOwner(actor, 'menghapus catatan khusus owner');
+  const path = `${COLLECTIONS.WALLET_NOTES}/${noteId}`;
+  try {
+    await deleteDoc(doc(db, COLLECTIONS.WALLET_NOTES, noteId));
+  } catch (error) {
+    throwWalletNotesPermissionMessage(error, OperationType.DELETE, path);
   }
 }
