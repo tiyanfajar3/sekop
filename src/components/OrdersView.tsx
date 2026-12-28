@@ -12,6 +12,7 @@ import {
   Landmark,
   ClipboardList,
   Lock,
+  RotateCcw,
 } from 'lucide-react';
 import { MenuItem, Transaction, UserProfile } from '../types';
 import {
@@ -35,7 +36,7 @@ interface OrdersViewProps {
   onDeleteTransaction: (id: string) => void;
 }
 
-type OrderDateMode = 'today' | 'date' | 'all';
+type OrderDateMode = 'today' | 'date' | 'range' | 'all';
 
 function getLocalDateInput(d: Date): string {
   const year = d.getFullYear();
@@ -44,10 +45,30 @@ function getLocalDateInput(d: Date): string {
   return `${year}-${month}-${day}`;
 }
 
-function toLocalDateKey(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
+function getOffsetLocalDateInput(daysOffset: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + daysOffset);
   return getLocalDateInput(d);
+}
+
+function getTransactionEffectiveDate(trx: Transaction): Date | null {
+  const candidate =
+    (trx as Transaction & { effectiveDate?: string }).effectiveDate ||
+    trx.createdAt ||
+    trx.recordedAt;
+  if (!candidate) return null;
+  const parsed = new Date(candidate);
+  if (!Number.isNaN(parsed.getTime())) return parsed;
+  if (trx.recordedAt && trx.recordedAt !== candidate) {
+    const fallback = new Date(trx.recordedAt);
+    if (!Number.isNaN(fallback.getTime())) return fallback;
+  }
+  return null;
+}
+
+function getEffectiveDateKey(trx: Transaction): string {
+  const d = getTransactionEffectiveDate(trx);
+  return d ? getLocalDateInput(d) : '';
 }
 
 export function OrdersView({
@@ -66,6 +87,19 @@ export function OrdersView({
   const [selectedDate, setSelectedDate] = useState<string>(() =>
     getLocalDateInput(new Date())
   );
+  const [rangeStartInput, setRangeStartInput] = useState<string>(() =>
+    getOffsetLocalDateInput(-6)
+  );
+  const [rangeEndInput, setRangeEndInput] = useState<string>(() =>
+    getLocalDateInput(new Date())
+  );
+  const [appliedRangeStart, setAppliedRangeStart] = useState<string>(() =>
+    getOffsetLocalDateInput(-6)
+  );
+  const [appliedRangeEnd, setAppliedRangeEnd] = useState<string>(() =>
+    getLocalDateInput(new Date())
+  );
+  const [rangeNotice, setRangeNotice] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [pageSize, setPageSize] = useState<number>(10);
@@ -92,18 +126,58 @@ export function OrdersView({
   }, [detailTarget]);
 
   const todayKey = getLocalDateInput(new Date());
+  const defaultRangeStart = getOffsetLocalDateInput(-6);
 
-  // 1. Date-filtered orders (newest first) — feeds summary strip
+  const handleApplyRange = () => {
+    const start = rangeStartInput.trim();
+    const end = rangeEndInput.trim();
+    if (!start && !end) {
+      setRangeNotice('Pilih minimal satu tanggal (Dari atau Sampai Tanggal).');
+      return;
+    }
+    if (start && end && start > end) {
+      setRangeStartInput(end);
+      setRangeEndInput(start);
+      setAppliedRangeStart(end);
+      setAppliedRangeEnd(start);
+      setRangeNotice(
+        'Tanggal awal lebih besar dari tanggal akhir — rentang ditukar otomatis.'
+      );
+      return;
+    }
+    setAppliedRangeStart(start);
+    setAppliedRangeEnd(end);
+    setRangeNotice(null);
+  };
+
+  const handleResetRange = () => {
+    setRangeStartInput(defaultRangeStart);
+    setRangeEndInput(todayKey);
+    setAppliedRangeStart(defaultRangeStart);
+    setAppliedRangeEnd(todayKey);
+    setRangeNotice(null);
+  };
+
+  // 1. Date-filtered orders (newest first by effective date) — feeds summary strip
   const { dateFilteredOrders, dateLabel, summaryStats } = useMemo(() => {
-    const sorted = [...transactions].sort(
-      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-    );
+    const sorted = [...transactions].sort((a, b) => {
+      const timeA = getTransactionEffectiveDate(a)?.getTime() ?? 0;
+      const timeB = getTransactionEffectiveDate(b)?.getTime() ?? 0;
+      return timeB - timeA;
+    });
 
     let label = `Hari Ini (${formatDateOnly(`${todayKey}T00:00:00`)})`;
     const filtered = sorted.filter((trx) => {
       if (dateMode === 'all') return true;
-      const key = toLocalDateKey(trx.createdAt);
+      const key = getEffectiveDateKey(trx);
       if (dateMode === 'today') return key === todayKey;
+      if (dateMode === 'range') {
+        if (!appliedRangeStart && !appliedRangeEnd) return true;
+        if (!key) return false;
+        if (appliedRangeStart && key < appliedRangeStart) return false;
+        if (appliedRangeEnd && key > appliedRangeEnd) return false;
+        return true;
+      }
       return selectedDate ? key === selectedDate : true;
     });
 
@@ -113,6 +187,19 @@ export function OrdersView({
       label = selectedDate
         ? formatDateOnly(`${selectedDate}T00:00:00`)
         : 'Semua Tanggal';
+    } else if (dateMode === 'range') {
+      if (appliedRangeStart && appliedRangeEnd) {
+        label =
+          appliedRangeStart === appliedRangeEnd
+            ? formatDateOnly(`${appliedRangeStart}T00:00:00`)
+            : `${formatDateOnly(`${appliedRangeStart}T00:00:00`)} s/d ${formatDateOnly(`${appliedRangeEnd}T00:00:00`)}`;
+      } else if (appliedRangeStart) {
+        label = `Mulai ${formatDateOnly(`${appliedRangeStart}T00:00:00`)}`;
+      } else if (appliedRangeEnd) {
+        label = `Sampai ${formatDateOnly(`${appliedRangeEnd}T00:00:00`)}`;
+      } else {
+        label = 'Semua Tanggal';
+      }
     }
 
     let totalRevenue = 0;
@@ -137,7 +224,7 @@ export function OrdersView({
         transferCount,
       },
     };
-  }, [transactions, dateMode, selectedDate, todayKey]);
+  }, [transactions, dateMode, selectedDate, appliedRangeStart, appliedRangeEnd, todayKey]);
 
   // 2. Real-time search inside date-filtered orders
   const searchedOrders = useMemo(() => {
@@ -156,7 +243,10 @@ export function OrdersView({
       const totalRaw = String(trx.total);
       const totalPlain = formatPlainNumber(trx.total);
       const totalRupiah = formatRupiah(trx.total);
-      const timeStr = formatDateTime(trx.createdAt);
+      const effectiveDate = getTransactionEffectiveDate(trx);
+      const timeStr = effectiveDate
+        ? formatDateTime(effectiveDate.toISOString())
+        : formatDateTime(trx.createdAt);
 
       const haystack = [
         trx.id,
@@ -183,7 +273,7 @@ export function OrdersView({
   // Reset pagination when filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [dateMode, selectedDate, searchQuery, pageSize]);
+  }, [dateMode, selectedDate, appliedRangeStart, appliedRangeEnd, searchQuery, pageSize]);
 
   const totalPages = Math.max(1, Math.ceil(searchedOrders.length / pageSize));
   const safePage = Math.min(Math.max(1, currentPage), totalPages);
@@ -247,12 +337,10 @@ export function OrdersView({
               <QrCode className="h-4 w-4 text-[#0F766E]" />
               {summaryStats.qrisCount} QRIS
             </span>
-            {summaryStats.transferCount > 0 && (
-              <span className="inline-flex items-center gap-1.5 text-[#1D4ED8]">
-                <Landmark className="h-4 w-4 text-[#1D4ED8]" />
-                {summaryStats.transferCount} Transfer
-              </span>
-            )}
+            <span className="inline-flex items-center gap-1.5 text-[#1D4ED8]">
+              <Landmark className="h-4 w-4 text-[#1D4ED8]" />
+              {summaryStats.transferCount} Transfer
+            </span>
           </div>
         </div>
       </div>
@@ -260,10 +348,10 @@ export function OrdersView({
       {/* Filter Date & Search Bar */}
       <div className="mt-4 rounded-xl border border-[#E5E7EB] bg-white p-4">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          {/* Date mode tabs + date picker */}
+          {/* Date mode tabs + single date picker */}
           <div className="flex flex-wrap items-center gap-2">
             <div
-              className="inline-flex items-center gap-1 rounded-xl border border-[#E5E7EB] bg-[#F3F4F6] p-1"
+              className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-[#E5E7EB] bg-[#F3F4F6] p-1"
               role="tablist"
               aria-label="Filter tanggal pesanan"
             >
@@ -274,6 +362,7 @@ export function OrdersView({
                 onClick={() => {
                   setDateMode('today');
                   setSelectedDate(todayKey);
+                  setRangeNotice(null);
                 }}
                 className={`min-h-[34px] rounded-lg px-3 text-xs font-semibold transition-colors ${
                   dateMode === 'today'
@@ -287,7 +376,10 @@ export function OrdersView({
                 type="button"
                 role="tab"
                 aria-selected={dateMode === 'date'}
-                onClick={() => setDateMode('date')}
+                onClick={() => {
+                  setDateMode('date');
+                  setRangeNotice(null);
+                }}
                 className={`min-h-[34px] rounded-lg px-3 text-xs font-semibold transition-colors ${
                   dateMode === 'date'
                     ? 'bg-white text-[#111827] shadow-xs'
@@ -299,8 +391,27 @@ export function OrdersView({
               <button
                 type="button"
                 role="tab"
+                aria-selected={dateMode === 'range'}
+                onClick={() => {
+                  setDateMode('range');
+                  setRangeNotice(null);
+                }}
+                className={`min-h-[34px] rounded-lg px-3 text-xs font-semibold transition-colors ${
+                  dateMode === 'range'
+                    ? 'bg-white text-[#111827] shadow-xs'
+                    : 'text-[#4B5563] hover:text-[#111827]'
+                }`}
+              >
+                Rentang Tanggal
+              </button>
+              <button
+                type="button"
+                role="tab"
                 aria-selected={dateMode === 'all'}
-                onClick={() => setDateMode('all')}
+                onClick={() => {
+                  setDateMode('all');
+                  setRangeNotice(null);
+                }}
                 className={`min-h-[34px] rounded-lg px-3 text-xs font-semibold transition-colors ${
                   dateMode === 'all'
                     ? 'bg-white text-[#111827] shadow-xs'
@@ -353,6 +464,88 @@ export function OrdersView({
             )}
           </div>
         </div>
+
+        {/* Date Range Inputs Row */}
+        {dateMode === 'range' && (
+          <div className="mt-3 border-t border-[#F3F4F6] pt-3">
+            <div className="flex flex-wrap items-end gap-2.5">
+              <div className="flex flex-col gap-1">
+                <label
+                  htmlFor="orders-range-start"
+                  className="text-[11px] font-semibold text-[#4B5563]"
+                >
+                  Dari Tanggal
+                </label>
+                <div className="relative flex items-center">
+                  <Calendar className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-[#0F766E]" />
+                  <input
+                    id="orders-range-start"
+                    type="date"
+                    value={rangeStartInput}
+                    onChange={(e) => {
+                      setRangeStartInput(e.target.value);
+                      if (rangeNotice) setRangeNotice(null);
+                    }}
+                    aria-label="Dari Tanggal"
+                    className="min-h-[40px] rounded-xl border border-[#0F766E] bg-[#F0FDFA] py-1.5 pr-3 pl-9 font-mono text-xs font-semibold text-[#111827] focus:ring-2 focus:ring-[#0F766E]/20 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <span className="pb-2.5 text-xs font-semibold text-[#6B7280]">s/d</span>
+
+              <div className="flex flex-col gap-1">
+                <label
+                  htmlFor="orders-range-end"
+                  className="text-[11px] font-semibold text-[#4B5563]"
+                >
+                  Sampai Tanggal
+                </label>
+                <div className="relative flex items-center">
+                  <Calendar className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-[#0F766E]" />
+                  <input
+                    id="orders-range-end"
+                    type="date"
+                    value={rangeEndInput}
+                    onChange={(e) => {
+                      setRangeEndInput(e.target.value);
+                      if (rangeNotice) setRangeNotice(null);
+                    }}
+                    aria-label="Sampai Tanggal"
+                    className="min-h-[40px] rounded-xl border border-[#0F766E] bg-[#F0FDFA] py-1.5 pr-3 pl-9 font-mono text-xs font-semibold text-[#111827] focus:ring-2 focus:ring-[#0F766E]/20 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleApplyRange}
+                  className="inline-flex min-h-[40px] items-center justify-center rounded-xl bg-[#0F766E] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#0D655E]"
+                >
+                  Terapkan
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResetRange}
+                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-[#D1D5DB] bg-white px-3.5 text-xs font-semibold text-[#374151] transition-colors hover:bg-[#F3F4F6] hover:text-[#111827]"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Reset</span>
+                </button>
+              </div>
+            </div>
+
+            {rangeNotice && (
+              <p
+                role="status"
+                className="mt-2 rounded-lg border border-[#FCD34D] bg-[#FFFBEB] px-3 py-1.5 text-xs font-medium text-[#92400E]"
+              >
+                {rangeNotice}
+              </p>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Desktop Table */}

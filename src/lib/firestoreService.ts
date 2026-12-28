@@ -2185,11 +2185,18 @@ export async function updateMyProfileDoc(
       photoUrl: cleanPhotoUrl,
       socialLinks: cleanLinks,
     };
+    const photoChanged = cleanPhotoUrl !== (staff.photoUrl ?? null);
+    const photoNote = photoChanged
+      ? cleanPhotoUrl
+        ? ', foto diperbarui'
+        : ', foto dihapus'
+      : '';
+    const roleLabel = updatedActor.role === 'owner' ? 'Owner' : 'Kasir';
     await logAuditEvent(updatedActor, {
       action: 'profile_updated',
       targetType: 'users',
       targetId: staff.uid,
-      summary: `Memperbarui profil akun "${cleanName}" (${cleanLinks.length} tautan sosial media)`,
+      summary: `Memperbarui profil ${roleLabel} "${cleanName}" (${cleanLinks.length} tautan sosial media${photoNote})`,
     });
     return {
       name: cleanName,

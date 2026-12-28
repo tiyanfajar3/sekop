@@ -31,6 +31,10 @@ export function OwnerLockScreen({
   const [loggingOut, setLoggingOut] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
+  useEffect(() => {
+    setAvatarBroken(false);
+  }, [userProfile.photoUrl]);
+
   // Prevent background scrolling and focus password input immediately
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;

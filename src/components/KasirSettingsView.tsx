@@ -28,6 +28,8 @@ interface KasirSettingsViewProps {
   userProfile: UserProfile | null;
   onUpdateProfile: (payload: SelfProfileUpdatePayload) => Promise<void>;
   onChangePassword: (currentPassword: string, newPassword: string) => Promise<void>;
+  expectedRole?: 'kasir' | 'owner';
+  embedded?: boolean;
 }
 
 const SOCIAL_PLATFORMS: SocialPlatform[] = [
@@ -95,7 +97,10 @@ export function KasirSettingsView({
   userProfile,
   onUpdateProfile,
   onChangePassword,
+  expectedRole = 'kasir',
+  embedded = false,
 }: KasirSettingsViewProps) {
+  const isOwnerMode = expectedRole === 'owner';
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const savedPhotoUrl = userProfile?.photoUrl ?? null;
@@ -140,7 +145,7 @@ export function KasirSettingsView({
   const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
   const [passwordError, setPasswordError] = useState<string | null>(null);
 
-  if (!userProfile || !userProfile.isActive || userProfile.role !== 'kasir') {
+  if (!userProfile || !userProfile.isActive || userProfile.role !== expectedRole) {
     return (
       <div className="mx-auto flex w-full max-w-md flex-1 items-center justify-center px-4 py-12">
         <div className="w-full rounded-2xl border border-[#E5E7EB] bg-white p-6 text-center shadow-xs">
@@ -148,7 +153,9 @@ export function KasirSettingsView({
             Akses tidak tersedia
           </p>
           <p className="mt-1 text-xs text-[#6B7280]">
-            Halaman ini khusus untuk pengaturan profil akun kasir yang sedang login.
+            {isOwnerMode
+              ? 'Bagian ini khusus untuk pengaturan profil akun owner yang sedang login.'
+              : 'Halaman ini khusus untuk pengaturan profil akun kasir yang sedang login.'}
           </p>
         </div>
       </div>
@@ -276,7 +283,13 @@ export function KasirSettingsView({
     : null;
 
   return (
-    <div className="no-print mx-auto w-full max-w-4xl flex-1 space-y-6 px-4 py-5 pb-24 sm:px-6 sm:py-6 md:pb-10 print:hidden">
+    <div
+      className={
+        embedded
+          ? 'space-y-6'
+          : 'no-print mx-auto w-full max-w-4xl flex-1 space-y-6 px-4 py-5 pb-24 sm:px-6 sm:py-6 md:pb-10 print:hidden'
+      }
+    >
       {/* Header */}
       <section className="flex flex-col gap-4 rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-xs sm:flex-row sm:items-center sm:justify-between sm:p-6">
         <div className="flex items-center gap-4">
@@ -305,11 +318,23 @@ export function KasirSettingsView({
           )}
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="font-display text-xl font-bold tracking-tight text-[#111827] sm:text-2xl">
-                Pengaturan Profil
-              </h1>
-              <span className="rounded-md border border-[#BFDBFE] bg-[#EFF6FF] px-2 py-0.5 text-[11px] font-semibold uppercase text-[#1D4ED8]">
-                Kasir
+              {embedded ? (
+                <h2 className="font-display text-xl font-bold tracking-tight text-[#111827]">
+                  Profil Saya
+                </h2>
+              ) : (
+                <h1 className="font-display text-xl font-bold tracking-tight text-[#111827] sm:text-2xl">
+                  Pengaturan Profil
+                </h1>
+              )}
+              <span
+                className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold uppercase ${
+                  isOwnerMode
+                    ? 'border-[#CCFBF1] bg-[#F0FDFA] text-[#0F766E]'
+                    : 'border-[#BFDBFE] bg-[#EFF6FF] text-[#1D4ED8]'
+                }`}
+              >
+                {isOwnerMode ? 'Owner' : 'Kasir'}
               </span>
             </div>
             <p className="mt-0.5 truncate text-xs text-[#6B7280] sm:text-sm">
@@ -329,7 +354,9 @@ export function KasirSettingsView({
             </h2>
           </div>
           <p className="mt-0.5 text-xs text-[#6B7280]">
-            Perubahan nama langsung tampil di header, absensi, dan rekap upah Anda.
+            {isOwnerMode
+              ? 'Perubahan nama dan foto langsung tampil di header, absensi/rekap, dan layar kunci Owner.'
+              : 'Perubahan nama langsung tampil di header, absensi, dan rekap upah Anda.'}
           </p>
 
           {/* Avatar Upload */}
@@ -622,7 +649,9 @@ export function KasirSettingsView({
           <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-3.5 py-3 text-xs text-[#92400E]">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#B45309]" />
             <p>
-              Akun Anda ditandai <strong>wajib ganti password</strong> setelah permintaan reset dari Owner. Silakan buat password baru yang mudah Anda ingat dan minimal 6 karakter.
+              {isOwnerMode
+                ? 'Akun Anda ditandai wajib ganti password. Silakan buat password baru yang mudah Anda ingat dan minimal 6 karakter.'
+                : 'Akun Anda ditandai wajib ganti password setelah permintaan reset dari Owner. Silakan buat password baru yang mudah Anda ingat dan minimal 6 karakter.'}
             </p>
           </div>
         )}

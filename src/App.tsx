@@ -1901,7 +1901,7 @@ export default function App() {
       .catch((error) => showToast(formatFirebaseErrorMessage(error)));
   };
 
-  // Self-service Kasir Profile & Password handlers (isolated to own users/{uid})
+  // Self-service Owner & Kasir Profile & Password handlers (isolated to own users/{uid})
   const handleUpdateMyProfile = async (payload: SelfProfileUpdatePayload): Promise<void> => {
     if (!userProfile || !userProfile.isActive) {
       const msg = 'Sesi akun tidak aktif.';
@@ -2427,6 +2427,8 @@ export default function App() {
               securitySettings={securitySettings}
               onSaveSecuritySettings={handleSaveSecuritySettings}
               onLockNow={handleLockOwnerNow}
+              onUpdateProfile={handleUpdateMyProfile}
+              onChangePassword={handleChangeOwnPassword}
               onCopyRules={() => void handleCopyRules()}
             />
           ) : userProfile && userProfile.isActive && userProfile.role === 'kasir' ? (

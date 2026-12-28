@@ -17,6 +17,7 @@ import {
   ArrowRight,
   ArrowUpRight,
   BarChart3,
+  Calendar,
   Camera,
   Clock,
   Pencil,
@@ -52,7 +53,13 @@ import {
 import { OwnerAccessDenied } from './OwnerAccessDenied';
 import { EditTransactionModal } from './EditTransactionModal';
 
-type DashboardPeriod = 'today' | '7d' | '30d' | 'this_month';
+type DashboardPeriod =
+  | 'all'
+  | 'today'
+  | '7d'
+  | '30d'
+  | 'this_month'
+  | 'custom_range';
 
 interface OwnerDashboardViewProps {
   userProfile: UserProfile | null;
@@ -69,10 +76,12 @@ interface OwnerDashboardViewProps {
 }
 
 const PERIOD_OPTIONS: { id: DashboardPeriod; label: string }[] = [
+  { id: 'all', label: 'Semua Transaksi' },
   { id: 'today', label: 'Hari Ini' },
-  { id: '7d', label: '7 Hari' },
-  { id: '30d', label: '30 Hari' },
+  { id: '7d', label: '7 Hari Terakhir' },
+  { id: '30d', label: '30 Hari Terakhir' },
   { id: 'this_month', label: 'Bulan Ini' },
+  { id: 'custom_range', label: 'Rentang Tanggal' },
 ];
 
 const BAR_COLORS = ['#0F766E', '#14B8A6', '#0D9488', '#2DD4BF', '#5EEAD4'];
@@ -125,20 +134,129 @@ function formatShortDayLabel(dateKey: string): string {
   return parsed.toLocaleDateString('id-ID', { day: '2-digit', month: 'short' });
 }
 
+function formatShortMonthLabel(monthKey: string): string {
+  const [yStr, mStr] = monthKey.split('-');
+  const y = Number(yStr);
+  const m = Number(mStr);
+  if (!Number.isFinite(y) || !Number.isFinite(m) || m < 1 || m > 12) return monthKey;
+  return new Date(y, m - 1, 1).toLocaleDateString('id-ID', {
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+function getLocalMonthKey(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  return `${y}-${m}`;
+}
+
+function parseDateKeyLocal(dateKey: string, endOfDay: boolean): Date | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return null;
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const parsed = endOfDay
+    ? new Date(y, m - 1, d, 23, 59, 59, 999)
+    : new Date(y, m - 1, d, 0, 0, 0, 0);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+/**
+ * Returns the effective sale date for filtering & chart grouping.
+ * In Sekop POS, backdated transactions store the actual chosen sale date in `createdAt`
+ * (while `recordedAt` stores when the manual entry was typed in), matching ReportView & OrdersView.
+ * Also supports an explicit `effectiveDate` field if present on future/external documents.
+ */
+function getTransactionEffectiveDate(trx: Transaction): Date | null {
+  const explicit = (trx as Transaction & { effectiveDate?: string | null }).effectiveDate;
+  if (typeof explicit === 'string' && explicit.trim()) {
+    const parsedExplicit = new Date(explicit);
+    if (!Number.isNaN(parsedExplicit.getTime())) return parsedExplicit;
+  }
+  const parsedCreated = new Date(trx.createdAt);
+  if (!Number.isNaN(parsedCreated.getTime())) return parsedCreated;
+  if (trx.recordedAt) {
+    const parsedRecorded = new Date(trx.recordedAt);
+    if (!Number.isNaN(parsedRecorded.getTime())) return parsedRecorded;
+  }
+  return null;
+}
+
 interface PeriodBounds {
-  start: Date;
-  end: Date;
-  prevStart: Date;
-  prevEnd: Date;
-  startKey: string;
-  endKey: string;
+  isAll: boolean;
+  start: Date | null;
+  end: Date | null;
+  prevStart: Date | null;
+  prevEnd: Date | null;
+  startKey: string | null;
+  endKey: string | null;
   label: string;
   comparisonLabel: string;
 }
 
-function getPeriodBounds(period: DashboardPeriod, now: Date): PeriodBounds {
+function getPeriodBounds(
+  period: DashboardPeriod,
+  now: Date,
+  customStart: string,
+  customEnd: string
+): PeriodBounds {
+  if (period === 'all') {
+    return {
+      isAll: true,
+      start: null,
+      end: null,
+      prevStart: null,
+      prevEnd: null,
+      startKey: null,
+      endKey: null,
+      label: 'Semua Transaksi',
+      comparisonLabel: 'seluruh riwayat',
+    };
+  }
+
   const end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
   const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+
+  if (period === 'custom_range') {
+    const rawStart = parseDateKeyLocal(customStart, false) ?? todayStart;
+    const rawEnd = parseDateKeyLocal(customEnd, true) ?? end;
+    const [startDate, endDate] =
+      rawStart.getTime() <= rawEnd.getTime()
+        ? [rawStart, rawEnd]
+        : [
+            new Date(rawEnd.getFullYear(), rawEnd.getMonth(), rawEnd.getDate(), 0, 0, 0, 0),
+            new Date(rawStart.getFullYear(), rawStart.getMonth(), rawStart.getDate(), 23, 59, 59, 999),
+          ];
+
+    const startKey = getLocalDateKey(startDate);
+    const endKey = getLocalDateKey(endDate);
+    const spanMs = endDate.getTime() - startDate.getTime() + 1;
+    const prevEnd = new Date(startDate.getTime() - 1);
+    const prevStart = new Date(prevEnd.getTime() - spanMs + 1);
+
+    const sameYear = startDate.getFullYear() === endDate.getFullYear();
+    const startLabel = startDate.toLocaleDateString('id-ID', {
+      day: '2-digit',
+      month: 'short',
+      ...(sameYear ? {} : { year: 'numeric' }),
+    });
+    const endLabel = endDate.toLocaleDateString('id-ID', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
+
+    return {
+      isAll: false,
+      start: startDate,
+      end: endDate,
+      prevStart,
+      prevEnd,
+      startKey,
+      endKey,
+      label: startKey === endKey ? endLabel : `${startLabel} – ${endLabel}`,
+      comparisonLabel: 'vs periode sebelumnya',
+    };
+  }
 
   if (period === 'today') {
     const prevStart = new Date(todayStart);
@@ -146,6 +264,7 @@ function getPeriodBounds(period: DashboardPeriod, now: Date): PeriodBounds {
     const prevEnd = new Date(prevStart);
     prevEnd.setHours(23, 59, 59, 999);
     return {
+      isAll: false,
       start: todayStart,
       end,
       prevStart,
@@ -163,6 +282,7 @@ function getPeriodBounds(period: DashboardPeriod, now: Date): PeriodBounds {
     const prevEnd = new Date(start.getTime() - 1);
     const prevStart = new Date(prevEnd.getFullYear(), prevEnd.getMonth(), prevEnd.getDate() - 6, 0, 0, 0, 0);
     return {
+      isAll: false,
       start,
       end,
       prevStart,
@@ -180,6 +300,7 @@ function getPeriodBounds(period: DashboardPeriod, now: Date): PeriodBounds {
     const prevEnd = new Date(start.getTime() - 1);
     const prevStart = new Date(prevEnd.getFullYear(), prevEnd.getMonth(), prevEnd.getDate() - 29, 0, 0, 0, 0);
     return {
+      isAll: false,
       start,
       end,
       prevStart,
@@ -195,6 +316,7 @@ function getPeriodBounds(period: DashboardPeriod, now: Date): PeriodBounds {
   const prevStart = new Date(now.getFullYear(), now.getMonth() - 1, 1, 0, 0, 0, 0);
   const prevEnd = new Date(start.getTime() - 1);
   return {
+    isAll: false,
     start,
     end,
     prevStart,
@@ -219,13 +341,24 @@ export function OwnerDashboardView({
   onReprintTransaction,
   onUpdateTransaction,
 }: OwnerDashboardViewProps) {
-  const [period, setPeriod] = useState<DashboardPeriod>('7d');
+  const now = useMemo(() => new Date(), []);
+  const todayKey = useMemo(() => getLocalDateKey(now), [now]);
+  const defaultRangeStart = useMemo(() => {
+    const d = new Date(now);
+    d.setDate(d.getDate() - 29);
+    return getLocalDateKey(d);
+  }, [now]);
+
+  const [period, setPeriod] = useState<DashboardPeriod>('all');
+  const [customStart, setCustomStart] = useState<string>(defaultRangeStart);
+  const [customEnd, setCustomEnd] = useState<string>(todayKey);
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
 
   const isOwner = Boolean(userProfile && userProfile.isActive && userProfile.role === 'owner');
-  const now = useMemo(() => new Date(), []);
-  const todayKey = useMemo(() => getLocalDateKey(now), [now]);
-  const bounds = useMemo(() => getPeriodBounds(period, now), [period, now]);
+  const bounds = useMemo(
+    () => getPeriodBounds(period, now, customStart, customEnd),
+    [period, now, customStart, customEnd]
+  );
 
   const {
     periodTransactions,
@@ -245,30 +378,48 @@ export function OwnerDashboardView({
     let nonCash = 0;
 
     for (const trx of transactions) {
-      const dt = new Date(trx.createdAt);
-      if (Number.isNaN(dt.getTime())) continue;
+      const dt = getTransactionEffectiveDate(trx);
+      if (!dt) continue;
 
       if (isSameDay(dt, now)) {
         today.push(trx);
       }
-      if (dt >= bounds.start && dt <= bounds.end) {
+
+      if (bounds.isAll) {
         curr.push(trx);
         if (trx.paymentMethod === 'cash') {
           cash += trx.total;
         } else {
           nonCash += trx.total;
         }
-      } else if (dt >= bounds.prevStart && dt <= bounds.prevEnd) {
+      } else if (bounds.start && bounds.end && dt >= bounds.start && dt <= bounds.end) {
+        curr.push(trx);
+        if (trx.paymentMethod === 'cash') {
+          cash += trx.total;
+        } else {
+          nonCash += trx.total;
+        }
+      } else if (
+        bounds.prevStart &&
+        bounds.prevEnd &&
+        dt >= bounds.prevStart &&
+        dt <= bounds.prevEnd
+      ) {
         prev.push(trx);
       }
     }
 
-    today.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    today.sort((a, b) => {
+      const ta = getTransactionEffectiveDate(a)?.getTime() ?? 0;
+      const tb = getTransactionEffectiveDate(b)?.getTime() ?? 0;
+      return tb - ta;
+    });
 
     const currSum = curr.reduce((sum, t) => sum + (Number(t.total) || 0), 0);
     const prevSum = prev.reduce((sum, t) => sum + (Number(t.total) || 0), 0);
-    const delta =
-      prevSum > 0
+    const delta = bounds.isAll
+      ? null
+      : prevSum > 0
         ? ((currSum - prevSum) / prevSum) * 100
         : currSum > 0
           ? 100
@@ -347,7 +498,15 @@ export function OwnerDashboardView({
     const byEmp = new Map<string, { name: string; days: number; total: number }>();
 
     for (const rec of employeeAttendance) {
-      if (!rec.date || rec.date < bounds.startKey || rec.date > bounds.endKey) continue;
+      if (!rec.date) continue;
+      if (
+        !bounds.isAll &&
+        bounds.startKey &&
+        bounds.endKey &&
+        (rec.date < bounds.startKey || rec.date > bounds.endKey)
+      ) {
+        continue;
+      }
       count += 1;
       base += rec.dailyWage || 0;
       meal += rec.mealAllowance || 0;
@@ -375,18 +534,18 @@ export function OwnerDashboardView({
       pendingSubmissions: pending,
       wageByEmployee: Array.from(byEmp.values()).sort((a, b) => b.total - a.total),
     };
-  }, [employeeAttendance, attendanceSubmissions, bounds.startKey, bounds.endKey]);
+  }, [employeeAttendance, attendanceSubmissions, bounds.isAll, bounds.startKey, bounds.endKey]);
 
-  // Sales trend chart data
-  const trendData = useMemo(() => {
+  // Sales trend chart data (hourly for today, daily for short ranges, monthly for long spans)
+  const { trendData, trendGroupedMonthly } = useMemo(() => {
     if (period === 'today') {
       const buckets = new Map<number, { cash: number; nonCash: number; total: number }>();
       let minHour = 8;
       let maxHour = Math.max(now.getHours(), 18);
 
       for (const trx of periodTransactions) {
-        const dt = new Date(trx.createdAt);
-        if (Number.isNaN(dt.getTime())) continue;
+        const dt = getTransactionEffectiveDate(trx);
+        if (!dt) continue;
         const h = dt.getHours();
         if (h < minHour) minHour = h;
         if (h > maxHour) maxHour = h;
@@ -410,22 +569,67 @@ export function OwnerDashboardView({
           total: b.total,
         });
       }
-      return rows;
+      return { trendData: rows, trendGroupedMonthly: false };
     }
 
-    const buckets = new Map<string, { cash: number; nonCash: number; total: number }>();
-    const cursor = new Date(bounds.start.getFullYear(), bounds.start.getMonth(), bounds.start.getDate());
-    const endDay = new Date(bounds.end.getFullYear(), bounds.end.getMonth(), bounds.end.getDate());
+    let rangeStart = bounds.start;
+    let rangeEnd = bounds.end;
 
-    while (cursor <= endDay) {
-      buckets.set(getLocalDateKey(cursor), { cash: 0, nonCash: 0, total: 0 });
-      cursor.setDate(cursor.getDate() + 1);
+    if (bounds.isAll) {
+      let minMs = Infinity;
+      let maxMs = -Infinity;
+      for (const trx of periodTransactions) {
+        const dt = getTransactionEffectiveDate(trx);
+        if (!dt) continue;
+        const ms = dt.getTime();
+        if (ms < minMs) minMs = ms;
+        if (ms > maxMs) maxMs = ms;
+      }
+      if (!Number.isFinite(minMs) || !Number.isFinite(maxMs)) {
+        return { trendData: [], trendGroupedMonthly: false };
+      }
+      rangeStart = new Date(minMs);
+      rangeEnd = new Date(maxMs);
+    }
+
+    if (!rangeStart || !rangeEnd) {
+      return { trendData: [], trendGroupedMonthly: false };
+    }
+
+    const startDay = new Date(
+      rangeStart.getFullYear(),
+      rangeStart.getMonth(),
+      rangeStart.getDate()
+    );
+    const endDay = new Date(
+      rangeEnd.getFullYear(),
+      rangeEnd.getMonth(),
+      rangeEnd.getDate()
+    );
+    const spanDays = Math.round((endDay.getTime() - startDay.getTime()) / 86_400_000) + 1;
+    const groupByMonth = spanDays > 62;
+
+    const buckets = new Map<string, { cash: number; nonCash: number; total: number }>();
+
+    if (groupByMonth) {
+      const cursor = new Date(startDay.getFullYear(), startDay.getMonth(), 1);
+      const lastMonth = new Date(endDay.getFullYear(), endDay.getMonth(), 1);
+      while (cursor <= lastMonth) {
+        buckets.set(getLocalMonthKey(cursor), { cash: 0, nonCash: 0, total: 0 });
+        cursor.setMonth(cursor.getMonth() + 1);
+      }
+    } else {
+      const cursor = new Date(startDay);
+      while (cursor <= endDay) {
+        buckets.set(getLocalDateKey(cursor), { cash: 0, nonCash: 0, total: 0 });
+        cursor.setDate(cursor.getDate() + 1);
+      }
     }
 
     for (const trx of periodTransactions) {
-      const dt = new Date(trx.createdAt);
-      if (Number.isNaN(dt.getTime())) continue;
-      const key = getLocalDateKey(dt);
+      const dt = getTransactionEffectiveDate(trx);
+      if (!dt) continue;
+      const key = groupByMonth ? getLocalMonthKey(dt) : getLocalDateKey(dt);
       const entry = buckets.get(key) ?? { cash: 0, nonCash: 0, total: 0 };
       if (trx.paymentMethod === 'cash') {
         entry.cash += trx.total;
@@ -436,15 +640,17 @@ export function OwnerDashboardView({
       buckets.set(key, entry);
     }
 
-    return Array.from(buckets.entries())
+    const rows = Array.from(buckets.entries())
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([key, val]) => ({
-        label: formatShortDayLabel(key),
+        label: groupByMonth ? formatShortMonthLabel(key) : formatShortDayLabel(key),
         cash: val.cash,
         nonCash: val.nonCash,
         total: val.total,
       }));
-  }, [period, periodTransactions, bounds.start, bounds.end, now]);
+
+    return { trendData: rows, trendGroupedMonthly: groupByMonth };
+  }, [period, periodTransactions, bounds.isAll, bounds.start, bounds.end, now]);
 
   // Top 5 best-selling menu items
   const topMenus = useMemo(() => {
@@ -552,36 +758,76 @@ export function OwnerDashboardView({
         </div>
 
         {/* Period Filter */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#F3F4F6] pt-4">
-          <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-1">
-            {PERIOD_OPTIONS.map((opt) => {
-              const active = period === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setPeriod(opt.id)}
-                  className={`min-h-[32px] rounded-lg px-3 text-xs font-semibold transition-colors ${
-                    active
-                      ? 'bg-[#0F766E] text-white shadow-xs'
-                      : 'text-[#4B5563] hover:bg-white hover:text-[#111827]'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
+        <div className="space-y-3 border-t border-[#F3F4F6] pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div
+              className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-1"
+              role="group"
+              aria-label="Filter rentang waktu Dashboard Owner"
+            >
+              {PERIOD_OPTIONS.map((opt) => {
+                const active = period === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setPeriod(opt.id)}
+                    aria-pressed={active}
+                    className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors ${
+                      active
+                        ? 'bg-[#0F766E] text-white shadow-xs'
+                        : 'text-[#4B5563] hover:bg-white hover:text-[#111827]'
+                    }`}
+                  >
+                    {opt.id === 'custom_range' && <Calendar className="h-3.5 w-3.5" />}
+                    <span>{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-4 text-xs text-[#6B7280] tabular-nums">
+              <span>
+                Cash: <strong className="font-semibold text-[#111827]">{formatRupiahCompact(cashSales)}</strong>
+              </span>
+              <span>
+                QRIS / Transfer:{' '}
+                <strong className="font-semibold text-[#111827]">{formatRupiahCompact(nonCashSales)}</strong>
+              </span>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-4 text-xs text-[#6B7280] tabular-nums">
-            <span>
-              Cash: <strong className="font-semibold text-[#111827]">{formatRupiahCompact(cashSales)}</strong>
-            </span>
-            <span>
-              QRIS / Transfer:{' '}
-              <strong className="font-semibold text-[#111827]">{formatRupiahCompact(nonCashSales)}</strong>
-            </span>
-          </div>
+          {period === 'custom_range' && (
+            <div className="flex flex-wrap items-end gap-3 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3">
+              <label className="block">
+                <span className="mb-1 block text-[11px] font-semibold text-[#4B5563]">
+                  Dari Tanggal
+                </span>
+                <input
+                  type="date"
+                  value={customStart}
+                  max={customEnd || undefined}
+                  onChange={(e) => setCustomStart(e.target.value)}
+                  className="min-h-[38px] rounded-lg border border-[#D1D5DB] bg-white px-3 text-xs font-medium text-[#111827] focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none"
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-[11px] font-semibold text-[#4B5563]">
+                  Sampai Tanggal
+                </span>
+                <input
+                  type="date"
+                  value={customEnd}
+                  min={customStart || undefined}
+                  onChange={(e) => setCustomEnd(e.target.value)}
+                  className="min-h-[38px] rounded-lg border border-[#D1D5DB] bg-white px-3 text-xs font-medium text-[#111827] focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none"
+                />
+              </label>
+              <span className="pb-2 text-[11px] font-medium text-[#6B7280]">
+                Menampilkan: <strong className="text-[#111827]">{bounds.label}</strong>
+              </span>
+            </div>
+          )}
         </div>
       </section>
 
@@ -626,7 +872,9 @@ export function OwnerDashboardView({
             {formatRupiah(totalSales)}
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
-            {salesDeltaPct === null ? (
+            {bounds.isAll ? (
+              <span className="text-[#6B7280]">Akumulasi seluruh riwayat transaksi</span>
+            ) : salesDeltaPct === null ? (
               <span className="text-[#6B7280]">Belum ada pembanding {bounds.comparisonLabel}</span>
             ) : (
               <>
@@ -667,7 +915,11 @@ export function OwnerDashboardView({
           </p>
           <p className="mt-2 text-xs text-[#6B7280] tabular-nums">
             Rata-rata <strong className="font-semibold text-[#111827]">{formatRupiah(avgTicket)}</strong>
-            {previousTransactions.length > 0 && ` · sebelumnya ${previousTransactions.length} struk`}
+            {bounds.isAll
+              ? ' · termasuk seluruh riwayat'
+              : previousTransactions.length > 0
+                ? ` · sebelumnya ${previousTransactions.length} struk`
+                : ''}
           </p>
         </div>
 
@@ -684,7 +936,7 @@ export function OwnerDashboardView({
           </p>
           <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5 text-xs">
             <span className="text-[#6B7280] tabular-nums">
-              {periodAttendanceCount} absen disetujui
+              {periodAttendanceCount} absen disetujui · {bounds.label}
             </span>
             {pendingSubmissions.length > 0 ? (
               <button
@@ -710,7 +962,8 @@ export function OwnerDashboardView({
               Tren Penjualan
             </h2>
             <p className="text-xs text-[#6B7280]">
-              Perbandingan omzet Cash dan QRIS/Transfer ({bounds.label})
+              Perbandingan omzet Cash dan QRIS/Transfer ({bounds.label}
+              {trendGroupedMonthly ? ' · per bulan' : ''})
             </p>
           </div>
           <div className="flex items-center gap-4 text-xs font-medium text-[#4B5563]">
@@ -981,7 +1234,7 @@ export function OwnerDashboardView({
           )}
           {wageByEmployee.length === 0 && activeEmployeesCount > 0 && (
             <p className="mt-3 text-[11px] text-[#6B7280]">
-              {activeEmployeesCount} karyawan aktif terdaftar · belum ada rekap upah disetujui pada periode ini.
+              {activeEmployeesCount} karyawan aktif terdaftar · belum ada rekap upah disetujui ({bounds.label}).
             </p>
           )}
         </div>
@@ -1231,7 +1484,14 @@ export function OwnerDashboardView({
                               {trx.receiptNo}
                             </span>
                             <span className="text-[11px] text-[#6B7280] tabular-nums">
-                              {formatTimeOnly(trx.createdAt)}
+                              {formatTimeOnly(
+                                getTransactionEffectiveDate(trx)?.toISOString() ?? trx.createdAt
+                              )}
+                              {trx.isBackdated && (
+                                <span className="ml-1.5 rounded border border-[#FCD34D] bg-[#FFFBEB] px-1 py-0.2 text-[9px] font-bold text-[#92400E]">
+                                  Backdate
+                                </span>
+                              )}
                             </span>
                           </button>
                         </td>

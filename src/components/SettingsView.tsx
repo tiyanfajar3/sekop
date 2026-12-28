@@ -16,6 +16,7 @@ import {
   Save,
   ShieldCheck,
   Trash2,
+  User,
   UserCheck,
   Users,
   X,
@@ -35,11 +36,13 @@ import { formatDateTime, formatRupiahCompact } from '../utils/format';
 import {
   KasirNotePayload,
   ResetPasswordResult,
+  SelfProfileUpdatePayload,
 } from '../lib/firestoreService';
 import { OwnerAccessDenied } from './OwnerAccessDenied';
 import { ConfirmDialog } from './ConfirmDialog';
+import { KasirSettingsView } from './KasirSettingsView';
 
-type SettingsSection = 'accounts' | 'notes' | 'audit' | 'security';
+type SettingsSection = 'accounts' | 'notes' | 'audit' | 'security' | 'profile';
 
 interface SettingsViewProps {
   userProfile: UserProfile | null;
@@ -57,6 +60,8 @@ interface SettingsViewProps {
     next: Pick<SecuritySettings, 'autoLockEnabled' | 'autoLockMinutes'>
   ) => Promise<void>;
   onLockNow?: () => void;
+  onUpdateProfile: (payload: SelfProfileUpdatePayload) => Promise<void>;
+  onChangePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   onCopyRules?: () => void;
 }
 
@@ -108,7 +113,7 @@ const ACTION_LABELS: Record<AuditAction, { label: string; group: string; badge: 
   'kasir_note.update': { label: 'Edit Catatan', group: 'Catatan Kasir', badge: 'bg-[#EFF6FF] text-[#1D4ED8]' },
   'kasir_note.delete': { label: 'Hapus Catatan', group: 'Catatan Kasir', badge: 'bg-[#FEF2F2] text-[#B91C1C]' },
   password_changed: { label: 'Ganti Password', group: 'Autentikasi', badge: 'bg-[#ECFDF5] text-[#047857]' },
-  profile_updated: { label: 'Edit Profil', group: 'Akun Kasir', badge: 'bg-[#F0FDFA] text-[#0F766E]' },
+  profile_updated: { label: 'Edit Profil', group: 'Profil & Akun', badge: 'bg-[#F0FDFA] text-[#0F766E]' },
   'seed.catalog': { label: 'Seed Katalog', group: 'Sistem', badge: 'bg-[#F3F4F6] text-[#374151]' },
 };
 
@@ -145,6 +150,8 @@ export function SettingsView({
   securitySettings,
   onSaveSecuritySettings,
   onLockNow,
+  onUpdateProfile,
+  onChangePassword,
   onCopyRules,
 }: SettingsViewProps) {
   const [section, setSection] = useState<SettingsSection>('accounts');
@@ -360,7 +367,7 @@ export function SettingsView({
               </span>
             </div>
             <p className="mt-1 text-xs text-[#6B7280] sm:text-sm">
-              Kelola akun kasir, catatan dashboard kasir, dan pantau audit log seluruh aktivitas akun.
+              Kelola akun kasir, catatan dashboard kasir, keamanan, profil Owner, dan pantau audit log seluruh aktivitas akun.
             </p>
           </div>
           {onCopyRules && (
@@ -455,6 +462,19 @@ export function SettingsView({
           >
             <Lock className="h-4 w-4" />
             <span>Keamanan</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSection('profile')}
+            className={`inline-flex min-h-[38px] items-center gap-2 rounded-lg px-3.5 text-xs font-semibold transition-colors ${
+              section === 'profile'
+                ? 'bg-[#0F766E] text-white shadow-xs'
+                : 'text-[#4B5563] hover:bg-white hover:text-[#111827]'
+            }`}
+          >
+            <User className="h-4 w-4" />
+            <span>Profil Saya</span>
           </button>
         </div>
       </section>
@@ -1287,6 +1307,19 @@ export function SettingsView({
               </button>
             </div>
           </form>
+        </section>
+      )}
+
+      {/* SECTION 5: Profil Saya (Khusus Owner) */}
+      {section === 'profile' && (
+        <section>
+          <KasirSettingsView
+            userProfile={userProfile}
+            expectedRole="owner"
+            embedded
+            onUpdateProfile={onUpdateProfile}
+            onChangePassword={onChangePassword}
+          />
         </section>
       )}
 
