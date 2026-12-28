@@ -1,4 +1,12 @@
-export type AppTab = 'kasir' | 'pesanan' | 'menu' | 'dompet' | 'laporan' | 'karyawan';
+export type AppTab =
+  | 'dashboard'
+  | 'kasir'
+  | 'pesanan'
+  | 'menu'
+  | 'dompet'
+  | 'laporan'
+  | 'karyawan'
+  | 'pengaturan';
 
 export type PaymentMethod = 'cash' | 'qris' | 'transfer';
 
@@ -88,6 +96,8 @@ export interface Transaction {
   createdAt: string;
   isBackdated?: boolean;
   recordedAt?: string | null;
+  cashierUid?: string | null;
+  cashierName?: string | null;
   updatedAt?: string | null;
   updatedBy?: string | null;
 }
@@ -109,6 +119,10 @@ export interface UserProfile {
   name: string;
   role: UserRole;
   isActive: boolean;
+  mustChangePassword?: boolean;
+  resetRequestedAt?: string | null;
+  resetRequestedBy?: string | null;
+  resetCompletedAt?: string | null;
 }
 
 export interface AppSettingsDoc {
@@ -193,5 +207,78 @@ export interface AttendanceSubmission {
   reviewedAt?: string | null;
   reviewedBy?: string | null;
   attendanceRecordId?: string | null;
+}
+
+export type KasirNoteTarget = 'all' | 'specific';
+
+export type KasirNotePriority = 'info' | 'important' | 'urgent';
+
+export interface KasirNote {
+  id: string;
+  title: string;
+  content: string;
+  priority: KasirNotePriority;
+  targetType: KasirNoteTarget;
+  targetUid: string | null;
+  targetName: string | null;
+  isActive: boolean;
+  createdAt: string;
+  createdByUid: string;
+  createdByName: string;
+  updatedAt: string;
+  updatedByUid: string;
+  updatedByName: string;
+}
+
+export type AuditAction =
+  | 'auth.login'
+  | 'auth.logout'
+  | 'transaction.create'
+  | 'transaction.update'
+  | 'transaction.delete'
+  | 'menu.create'
+  | 'menu.update'
+  | 'menu.delete'
+  | 'menu.toggle'
+  | 'category.create'
+  | 'category.update'
+  | 'category.delete'
+  | 'category.reorder'
+  | 'wallet.create'
+  | 'wallet.update'
+  | 'wallet.delete'
+  | 'wallet_mutation.create'
+  | 'wallet_mutation.update'
+  | 'wallet_mutation.delete'
+  | 'attendance.submit'
+  | 'attendance.approve'
+  | 'attendance.reject'
+  | 'attendance.delete'
+  | 'attendance_record.save'
+  | 'attendance_record.delete'
+  | 'settings.attendance'
+  | 'settings.wages'
+  | 'settings.qris'
+  | 'settings.paper'
+  | 'settings.expense_category'
+  | 'cashier.register'
+  | 'cashier.update'
+  | 'cashier.reset_password'
+  | 'cashier.reset_password_request'
+  | 'kasir_note.create'
+  | 'kasir_note.update'
+  | 'kasir_note.delete'
+  | 'seed.catalog';
+
+export interface AuditLogEntry {
+  id: string;
+  actorUid: string;
+  actorName: string;
+  actorRole: UserRole;
+  action: AuditAction;
+  targetType: string;
+  targetId: string;
+  summary: string;
+  createdAt: string;
 }
 

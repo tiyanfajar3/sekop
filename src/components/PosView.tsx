@@ -21,6 +21,7 @@ import {
 import {
   CartItem,
   CategoryItem,
+  KasirNote,
   MenuItem,
   PaymentMethod,
   Transaction,
@@ -37,6 +38,7 @@ import {
 import { MiniCalculator } from './MiniCalculator';
 import { ConfirmDialog } from './ConfirmDialog';
 import { SekopQrPlaceholder } from './SekopQrPlaceholder';
+import { KasirNotesBanner } from './KasirNotesBanner';
 
 interface PosViewProps {
   menuItems: MenuItem[];
@@ -44,6 +46,7 @@ interface PosViewProps {
   cart: CartItem[];
   qrisImage: string | null;
   userProfile: UserProfile | null;
+  kasirNotes?: KasirNote[];
   onAddToCart: (item: MenuItem) => void;
   onUpdateQty: (menuId: string, delta: number) => void;
   onRemoveFromCart: (menuId: string) => void;
@@ -114,6 +117,7 @@ export function PosView({
   cart,
   qrisImage,
   userProfile,
+  kasirNotes = [],
   onAddToCart,
   onUpdateQty,
   onRemoveFromCart,
@@ -837,6 +841,8 @@ export function PosView({
     <div className="mx-auto grid w-full max-w-[1440px] flex-1 grid-cols-1 lg:grid-cols-[1fr_390px] xl:grid-cols-[1fr_420px]">
       {/* Left: Catalog Area */}
       <section className="no-print flex min-w-0 flex-col px-4 pt-4 pb-32 sm:px-6 lg:pb-8">
+        {!isOwner && kasirNotes.length > 0 && <KasirNotesBanner notes={kasirNotes} />}
+
         {/* Search & Category toolbar */}
         <div className="flex flex-col gap-3">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import {
   onAuthStateChanged,
   signInWithEmailAndPassword,
@@ -6,12 +6,14 @@ import {
   type User as FirebaseUser,
 } from 'firebase/auth';
 import {
+  LayoutDashboard,
   Store,
   ClipboardList,
   UtensilsCrossed,
   Wallet,
   BarChart3,
   Users,
+  Settings,
   LogOut,
   AlertCircle,
   Wifi,
@@ -19,17 +21,20 @@ import {
   Loader2,
   Copy,
   Check,
+  KeyRound,
 } from 'lucide-react';
 import {
   AppTab,
   AttendanceSettings,
   AttendanceSubmission,
+  AuditLogEntry,
   CartItem,
   CategoryItem,
   ConnectionStatus,
   EmployeeAttendance,
   EmployeeItem,
   EmployeeWageSettings,
+  KasirNote,
   MenuItem,
   ThermalPaperSize,
   Transaction,
@@ -73,40 +78,50 @@ import {
   approveAttendanceSubmissionBatch,
   CashierRegistrationPayload,
   createAttendanceSubmissionDoc,
+  createKasirNoteDoc,
   createTransactionDoc,
   createWalletMutationDoc,
   deleteAttendanceDoc,
   deleteAttendanceSubmissionDoc,
   deleteCategoryWithMenuMigration,
   deleteEmployeeWithAttendance,
+  deleteKasirNoteDoc,
   deleteMenuDoc,
   deleteTransactionDoc,
   deleteWalletMutationDoc,
   deleteWalletWithMutations,
   fetchUserProfile,
+  KasirNotePayload,
+  logAuditEvent,
   registerCashierProfileAndEmployeeBatch,
   rejectAttendanceSubmissionDoc,
   renameCategoryWithMenuSync,
   renameEmployeeWithAttendanceSync,
   reorderCategoriesBatch,
+  resetCashierPasswordOrFallback,
+  ResetPasswordResult,
   saveAttendanceSettingsDoc,
   saveSettingsDoc,
   seedSekopCatalogToFirestore,
   subscribeAppSettings,
   subscribeAttendanceSettings,
   subscribeAttendanceSubmissions,
+  subscribeAuditLogs,
   subscribeCashierUsers,
   subscribeCategories,
   subscribeEmployeeAttendance,
   subscribeEmployees,
+  subscribeKasirNotes,
   subscribeMenus,
   subscribeMyEmployeeAttendance,
   subscribeMyEmployeeDoc,
+  subscribeMyKasirNotes,
   subscribeTransactions,
   subscribeUserProfile,
   subscribeWalletMutations,
   subscribeWallets,
   updateCashierProfileAndWageBatch,
+  updateKasirNoteDoc,
   updateMenuAvailabilityDoc,
   updateTransactionDoc,
   updateWalletMutationDoc,
@@ -122,12 +137,15 @@ import {
 import { generateId, generateReceiptNo } from './utils/format';
 import { SekopLogo } from './components/SekopLogo';
 import { IntroGate } from './components/IntroGate';
+import { OwnerDashboardView } from './components/OwnerDashboardView';
+import { OwnerAccessDenied } from './components/OwnerAccessDenied';
 import { PosView } from './components/PosView';
 import { OrdersView } from './components/OrdersView';
 import { MenuManagerView } from './components/MenuManagerView';
 import { WalletView } from './components/WalletView';
 import { ReportView } from './components/ReportView';
 import { EmployeeView } from './components/EmployeeView';
+import { SettingsView } from './components/SettingsView';
 import { ReceiptModal } from './components/ReceiptModal';
 import { QrisSettingsModal } from './components/QrisSettingsModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
@@ -135,6 +153,8 @@ import firestoreRulesText from '../firestore.rules?raw';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('kasir');
+  const hasRedirectedUidRef = useRef<string | null>(null);
+  const pendingLoginAuditRef = useRef(false);
 
   // Firebase Auth & users/{uid} profile state
   const [authLoading, setAuthLoading] = useState(true);
@@ -157,18 +177,14 @@ export default function App() {
   const [menuItems, setMenuItems] = useState<MenuItem[]>(() => loadMenu());
   const [categories, setCategories] = useState<CategoryItem[]>(() => loadCategories());
   const [transactions, setTransactions] = useState<Transaction[]>(() => loadTransactions());
-  const [wallets, setWallets] = useState<WalletItem[]>(() => loadWallets());
-  const [walletTransactions, setWalletTransactions] = useState<WalletTransaction[]>(() =>
-    loadWalletTransactions()
-  );
+  const [wallets, setWallets] = useState<WalletItem[]>([]);
+  const [walletTransactions, setWalletTransactions] = useState<WalletTransaction[]>([]);
   const [expenseCategories, setExpenseCategories] = useState<string[]>(() =>
     loadExpenseCategories()
   );
-  const [employees, setEmployees] = useState<EmployeeItem[]>(() => loadEmployees());
+  const [employees, setEmployees] = useState<EmployeeItem[]>([]);
   const [cashierUsers, setCashierUsers] = useState<UserProfile[]>([]);
-  const [employeeAttendance, setEmployeeAttendance] = useState<EmployeeAttendance[]>(() =>
-    loadEmployeeAttendance()
-  );
+  const [employeeAttendance, setEmployeeAttendance] = useState<EmployeeAttendance[]>([]);
   const [myAttendanceRecords, setMyAttendanceRecords] = useState<EmployeeAttendance[]>([]);
   const [employeeWages, setEmployeeWages] = useState<EmployeeWageSettings>(() =>
     loadEmployeeWages()
@@ -178,6 +194,9 @@ export default function App() {
   );
   const [attendanceSubmissions, setAttendanceSubmissions] = useState<AttendanceSubmission[]>([]);
   const [myEmployeeDoc, setMyEmployeeDoc] = useState<EmployeeItem | null>(null);
+  const [kasirNotes, setKasirNotes] = useState<KasirNote[]>([]);
+  const [myKasirNotes, setMyKasirNotes] = useState<KasirNote[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [qrisImage, setQrisImage] = useState<string | null>(() => loadQrisImage());
   const [paperSize, setPaperSize] = useState<ThermalPaperSize>(() => loadPaperSize());
 
@@ -251,9 +270,19 @@ export default function App() {
       setFirebaseUser(user);
       setAuthLoading(false);
       if (!user) {
+        hasRedirectedUidRef.current = null;
+        pendingLoginAuditRef.current = false;
         setUserProfile(null);
         setProfileMissing(false);
         setProfileError(null);
+        setWallets([]);
+        setWalletTransactions([]);
+        setEmployees([]);
+        setEmployeeAttendance([]);
+        setCashierUsers([]);
+        setKasirNotes([]);
+        setMyKasirNotes([]);
+        setAuditLogs([]);
         setActiveTab('kasir');
       }
     });
@@ -270,6 +299,7 @@ export default function App() {
       uid,
       (result, fromCache) => {
         if (!result.exists || !result.profile) {
+          hasRedirectedUidRef.current = null;
           setUserProfile(null);
           setProfileMissing(true);
           setProfileError(null);
@@ -279,11 +309,30 @@ export default function App() {
           setProfileMissing(false);
           setProfileError(null);
           if (!result.profile.isActive) {
+            hasRedirectedUidRef.current = null;
+            pendingLoginAuditRef.current = false;
             setActiveTab('kasir');
-          } else if (result.profile.role !== 'owner') {
-            setActiveTab((curr) =>
-              curr === 'kasir' || curr === 'pesanan' || curr === 'karyawan' ? curr : 'kasir'
-            );
+          } else {
+            if (pendingLoginAuditRef.current) {
+              pendingLoginAuditRef.current = false;
+              void logAuditEvent(result.profile, {
+                action: 'auth.login',
+                targetType: 'auth',
+                targetId: result.profile.uid,
+                summary: `${result.profile.name} (${result.profile.role}) berhasil login ke Sekop POS`,
+              });
+            }
+            if (result.profile.role === 'owner') {
+              if (hasRedirectedUidRef.current !== result.profile.uid) {
+                hasRedirectedUidRef.current = result.profile.uid;
+                setActiveTab('dashboard');
+              }
+            } else {
+              hasRedirectedUidRef.current = result.profile.uid;
+              setActiveTab((curr) =>
+                curr === 'kasir' || curr === 'pesanan' || curr === 'karyawan' ? curr : 'kasir'
+              );
+            }
           }
         }
         if (!fromCache && navigator.onLine) {
@@ -465,6 +514,17 @@ export default function App() {
           })
         : () => {};
 
+    const unsubMyKasirNotes =
+      userProfile && userProfile.role !== 'owner'
+        ? subscribeMyKasirNotes(userProfile.uid, {
+            onData: (items, fromCache) => {
+              setMyKasirNotes(items);
+              clearSyncError('kasirNotes', fromCache);
+            },
+            onError: (error) => recordSyncError('kasirNotes', error),
+          })
+        : () => {};
+
     return () => {
       unsubCategories();
       unsubMenus();
@@ -474,12 +534,28 @@ export default function App() {
       unsubSubmissions();
       unsubMyEmployee();
       unsubMyAttendance();
+      unsubMyKasirNotes();
     };
   }, [uid, isStaffActive, userProfile?.role]);
 
-  // Real-time Firestore listeners for Owner-only collections (wallets, mutations, employees, attendance)
+  // Real-time Firestore listeners for Owner-only collections (wallets, mutations, employees, attendance, kasirNotes, auditLogs)
   useEffect(() => {
-    if (!uid || !isOwnerRole) return;
+    if (!uid || !isOwnerRole) {
+      setWallets([]);
+      setWalletTransactions([]);
+      setEmployees([]);
+      setEmployeeAttendance([]);
+      setCashierUsers([]);
+      setKasirNotes([]);
+      setAuditLogs([]);
+      return;
+    }
+
+    // Hydrate Owner-only offline cache only when verified Owner session is active
+    setWallets((prev) => (prev.length > 0 ? prev : loadWallets()));
+    setWalletTransactions((prev) => (prev.length > 0 ? prev : loadWalletTransactions()));
+    setEmployees((prev) => (prev.length > 0 ? prev : loadEmployees()));
+    setEmployeeAttendance((prev) => (prev.length > 0 ? prev : loadEmployeeAttendance()));
 
     const isPermissionError = (error: unknown): boolean => {
       const code =
@@ -557,38 +633,75 @@ export default function App() {
       onError: (error) => recordSyncError('users', error),
     });
 
+    const unsubKasirNotes = subscribeKasirNotes({
+      onData: (items, fromCache) => {
+        setKasirNotes(items);
+        clearSyncError('kasirNotes', fromCache);
+      },
+      onError: (error) => recordSyncError('kasirNotes', error),
+    });
+
+    const unsubAuditLogs = subscribeAuditLogs({
+      onData: (items, fromCache) => {
+        setAuditLogs(items);
+        clearSyncError('auditLogs', fromCache);
+      },
+      onError: (error) => recordSyncError('auditLogs', error),
+    });
+
     return () => {
       unsubWallets();
       unsubMutations();
       unsubEmployees();
       unsubAttendance();
       unsubCashierUsers();
+      unsubKasirNotes();
+      unsubAuditLogs();
     };
   }, [uid, isOwnerRole]);
 
   // Auth handlers
   const handleSignInEmail = async (email: string, password: string) => {
     try {
+      pendingLoginAuditRef.current = true;
       await signInWithEmailAndPassword(auth, email, password);
     } catch (error) {
+      pendingLoginAuditRef.current = false;
       throw new Error(formatFirebaseErrorMessage(error));
     }
   };
 
   const handleSignOut = async () => {
+    if (userProfile && userProfile.isActive) {
+      await logAuditEvent(userProfile, {
+        action: 'auth.logout',
+        targetType: 'auth',
+        targetId: userProfile.uid,
+        summary: `${userProfile.name} (${userProfile.role}) keluar dari Sekop POS`,
+      });
+    }
     try {
       await firebaseSignOut(auth);
     } catch (error) {
       showToast(formatFirebaseErrorMessage(error));
     }
+    hasRedirectedUidRef.current = null;
+    pendingLoginAuditRef.current = false;
     setActiveTab('kasir');
     setCart([]);
     setMobileCartOpen(false);
     setQrisModalOpen(false);
+    setWallets([]);
+    setWalletTransactions([]);
+    setEmployees([]);
+    setEmployeeAttendance([]);
     setAttendanceSubmissions([]);
     setMyEmployeeDoc(null);
     setMyAttendanceRecords([]);
     setCashierUsers([]);
+    setKasirNotes([]);
+    setMyKasirNotes([]);
+    setAuditLogs([]);
     setSyncErrors({});
   };
 
@@ -604,6 +717,16 @@ export default function App() {
         setUserProfile(result.profile);
         setProfileMissing(false);
         setProfileError(null);
+        if (result.profile.isActive) {
+          if (hasRedirectedUidRef.current !== result.profile.uid) {
+            hasRedirectedUidRef.current = result.profile.uid;
+            setActiveTab(result.profile.role === 'owner' ? 'dashboard' : 'kasir');
+          } else if (result.profile.role !== 'owner') {
+            setActiveTab((curr) =>
+              curr === 'kasir' || curr === 'pesanan' || curr === 'karyawan' ? curr : 'kasir'
+            );
+          }
+        }
         showToast('Profil akun berhasil dimuat!');
       }
     } catch (error) {
@@ -660,8 +783,14 @@ export default function App() {
   // Transactions (Kasir & Owner can create; Owner only can backdate or delete)
   const handleCompleteTransaction = (transaction: Transaction) => {
     const now = new Date();
+    const cashierUid = userProfile?.uid ?? null;
+    const cashierName = userProfile?.name ?? null;
     const safeTransaction: Transaction = isOwnerRole
-      ? transaction
+      ? {
+          ...transaction,
+          cashierUid: transaction.cashierUid ?? cashierUid,
+          cashierName: transaction.cashierName ?? cashierName,
+        }
       : {
           id: transaction.id,
           receiptNo: generateReceiptNo(now),
@@ -673,6 +802,8 @@ export default function App() {
           paid: transaction.paid,
           change: transaction.change,
           createdAt: now.toISOString(),
+          cashierUid,
+          cashierName,
         };
 
     setTransactions((prev) => {
@@ -682,9 +813,18 @@ export default function App() {
     });
     setActiveReceipt({ transaction: safeTransaction, mode: 'checkout' });
 
-    void createTransactionDoc(safeTransaction).catch((error) => {
-      showToast(`Gagal sinkronisasi transaksi: ${formatFirebaseErrorMessage(error)}`);
-    });
+    void createTransactionDoc(safeTransaction)
+      .then(() => {
+        void logAuditEvent(userProfile, {
+          action: 'transaction.create',
+          targetType: 'transactions',
+          targetId: safeTransaction.receiptNo || safeTransaction.id,
+          summary: `Transaksi ${safeTransaction.receiptNo} (${safeTransaction.customerName || 'Umum'}) · Rp ${Math.round(safeTransaction.total).toLocaleString('id-ID')} via ${safeTransaction.paymentMethod.toUpperCase()}${safeTransaction.isBackdated ? ' (backdate)' : ''}`,
+        });
+      })
+      .catch((error) => {
+        showToast(`Gagal sinkronisasi transaksi: ${formatFirebaseErrorMessage(error)}`);
+      });
   };
 
   const handleNewOrder = () => {
@@ -713,11 +853,18 @@ export default function App() {
         ? { ...curr, transaction: savedTransaction }
         : curr
     );
+    void logAuditEvent(userProfile, {
+      action: 'transaction.update',
+      targetType: 'transactions',
+      targetId: savedTransaction.receiptNo || savedTransaction.id,
+      summary: `Edit struk ${savedTransaction.receiptNo} (${savedTransaction.customerName || 'Umum'}) · Total Rp ${Math.round(savedTransaction.total).toLocaleString('id-ID')} via ${savedTransaction.paymentMethod.toUpperCase()}`,
+    });
     showToast('Perubahan struk disimpan & laporan diperbarui');
   };
 
   const handleDeleteTransaction = (id: string) => {
     if (!ensureOwnerWritable()) return;
+    const target = transactions.find((t) => t.id === id);
     setTransactions((prev) => {
       const next = prev.filter((t) => t.id !== id);
       saveTransactions(next);
@@ -725,7 +872,15 @@ export default function App() {
     });
     setActiveReceipt((curr) => (curr && curr.transaction.id === id ? null : curr));
     void deleteTransactionDoc(id, userProfile)
-      .then(() => showToast('Transaksi dihapus dari Firestore'))
+      .then(() => {
+        void logAuditEvent(userProfile, {
+          action: 'transaction.delete',
+          targetType: 'transactions',
+          targetId: target?.receiptNo || id,
+          summary: `Hapus transaksi ${target?.receiptNo || id}${target ? ` · Rp ${Math.round(target.total).toLocaleString('id-ID')}` : ''}`,
+        });
+        showToast('Transaksi dihapus dari Firestore');
+      })
       .catch((error) => showToast(formatFirebaseErrorMessage(error)));
   };
 
@@ -733,7 +888,15 @@ export default function App() {
   const handleAddMenu = (item: MenuItem) => {
     if (!ensureOwnerWritable()) return;
     void upsertMenuDoc(item)
-      .then(() => showToast(`Menu "${item.name}" ditambahkan`))
+      .then(() => {
+        void logAuditEvent(userProfile, {
+          action: 'menu.create',
+          targetType: 'menus',
+          targetId: item.id,
+          summary: `Tambah menu "${item.name}" (${item.category}) · Rp ${Math.round(item.price).toLocaleString('id-ID')}`,
+        });
+        showToast(`Menu "${item.name}" ditambahkan`);
+      })
       .catch((error) => showToast(formatFirebaseErrorMessage(error)));
   };
 
@@ -754,7 +917,15 @@ export default function App() {
         .filter((c) => (updated.id === c.menuId ? updated.available : true))
     );
     void upsertMenuDoc(updated)
-      .then(() => showToast(`Menu "${updated.name}" diperbarui`))
+      .then(() => {
+        void logAuditEvent(userProfile, {
+          action: 'menu.update',
+          targetType: 'menus',
+          targetId: updated.id,
+          summary: `Edit menu "${updated.name}" (${updated.category}) · Rp ${Math.round(updated.price).toLocaleString('id-ID')}`,
+        });
+        showToast(`Menu "${updated.name}" diperbarui`);
+      })
       .catch((error) => showToast(formatFirebaseErrorMessage(error)));
   };
 
@@ -764,6 +935,12 @@ export default function App() {
     setCart((prev) => prev.filter((c) => c.menuId !== id));
     void deleteMenuDoc(id)
       .then(() => {
+        void logAuditEvent(userProfile, {
+          action: 'menu.delete',
+          targetType: 'menus',
+          targetId: id,
+          summary: `Hapus menu "${target?.name || id}"`,
+        });
         if (target) showToast(`Menu "${target.name}" dihapus`);
       })
       .catch((error) => showToast(formatFirebaseErrorMessage(error)));
@@ -777,16 +954,31 @@ export default function App() {
     if (!nextAvailable) {
       setCart((curr) => curr.filter((c) => c.menuId !== id));
     }
-    void updateMenuAvailabilityDoc(id, nextAvailable).catch((error) =>
-      showToast(formatFirebaseErrorMessage(error))
-    );
+    void updateMenuAvailabilityDoc(id, nextAvailable)
+      .then(() => {
+        void logAuditEvent(userProfile, {
+          action: 'menu.toggle',
+          targetType: 'menus',
+          targetId: id,
+          summary: `Ubah status "${target.name}" menjadi ${nextAvailable ? 'Tersedia' : 'Habis'}`,
+        });
+      })
+      .catch((error) => showToast(formatFirebaseErrorMessage(error)));
   };
 
   // Category CRUD handlers (Owner only -> Firestore batch sync)
   const handleAddCategory = (category: CategoryItem) => {
     if (!ensureOwnerWritable()) return;
     void upsertCategoryDoc(category)
-      .then(() => showToast(`Kategori "${category.name}" ditambahkan`))
+      .then(() => {
+        void logAuditEvent(userProfile, {
+          action: 'category.create',
+          targetType: 'categories',
+          targetId: category.id,
+          summary: `Tambah kategori "${category.name}"`,
+        });
+        showToast(`Kategori "${category.name}" ditambahkan`);
+      })
       .catch((error) => showToast(formatFirebaseErrorMessage(error)));
   };
 
@@ -798,7 +990,15 @@ export default function App() {
       );
     }
     void renameCategoryWithMenuSync(oldName, updated)
-      .then(() => showToast(`Kategori "${updated.name}" diperbarui`))
+      .then(() => {
+        void logAuditEvent(userProfile, {
+          action: 'category.update',
+          targetType: 'categories',
+          targetId: updated.id,
+          summary: `Edit kategori "${oldName}" → "${updated.name}"`,
+        });
+        showToast(`Kategori "${updated.name}" diperbarui`);
+      })
       .catch((error) => showToast(formatFirebaseErrorMessage(error)));
   };
 
@@ -827,13 +1027,21 @@ export default function App() {
       : undefined;
 
     void deleteCategoryWithMenuMigration(target, fallbackName, newFallbackCategory)
-      .then(() =>
+      .then(() => {
+        void logAuditEvent(userProfile, {
+          action: 'category.delete',
+          targetType: 'categories',
+          targetId: target.id,
+          summary: fallbackName
+            ? `Hapus kategori "${target.name}" (menu dipindah ke "${fallbackName}")`
+            : `Hapus kategori "${target.name}"`,
+        });
         showToast(
           fallbackName
             ? `Kategori "${target.name}" dihapus & menu dipindah ke "${fallbackName}"`
             : `Kategori "${target.name}" dihapus`
-        )
-      )
+        );
+      })
       .catch((error) => showToast(formatFirebaseErrorMessage(error)));
   };
 
@@ -850,9 +1058,16 @@ export default function App() {
     copy[swapIdx] = temp;
     const reindexed = copy.map((item, i) => ({ ...item, sortOrder: i + 1 }));
     setCategories(reindexed);
-    void reorderCategoriesBatch(reindexed).catch((error) =>
-      showToast(formatFirebaseErrorMessage(error))
-    );
+    void reorderCategoriesBatch(reindexed)
+      .then(() => {
+        void logAuditEvent(userProfile, {
+          action: 'category.reorder',
+          targetType: 'categories',
+          targetId: categoryId,
+          summary: `Ubah urutan kategori "${temp.name}" (${direction})`,
+        });
+      })
+      .catch((error) => showToast(formatFirebaseErrorMessage(error)));
   };
 
   // Explicit Owner-only Seed Data Menu Sekop action
@@ -866,6 +1081,12 @@ export default function App() {
       if (res.menusAdded > 0) parts.push(`${res.menusAdded} menu`);
       if (res.walletsAdded > 0) parts.push(`${res.walletsAdded} dompet`);
       if (parts.length > 0) {
+        void logAuditEvent(userProfile, {
+          action: 'seed.catalog',
+          targetType: 'system',
+          targetId: 'seed',
+          summary: `Seed katalog awal: ${parts.join(', ')}`,
+        });
         showToast(`Berhasil mengisi ${parts.join(', ')} ke Firestore!`);
       } else {
         showToast('Data sudah tersedia di Firestore (tidak ada yang ditimpa).');
@@ -881,14 +1102,30 @@ export default function App() {
   const handleAddWallet = (wallet: WalletItem) => {
     if (!ensureOwnerWritable()) return;
     void upsertWalletDoc(wallet)
-      .then(() => showToast(`Dompet "${wallet.name}" ditambahkan`))
+      .then(() => {
+        void logAuditEvent(userProfile, {
+          action: 'wallet.create',
+          targetType: 'wallets',
+          targetId: wallet.id,
+          summary: `Tambah dompet "${wallet.name}" · Saldo awal Rp ${Math.round(wallet.initialBalance).toLocaleString('id-ID')}`,
+        });
+        showToast(`Dompet "${wallet.name}" ditambahkan`);
+      })
       .catch((error) => showToast(formatFirebaseErrorMessage(error)));
   };
 
   const handleUpdateWallet = (updated: WalletItem) => {
     if (!ensureOwnerWritable()) return;
     void upsertWalletDoc(updated)
-      .then(() => showToast(`Dompet "${updated.name}" diperbarui`))
+      .then(() => {
+        void logAuditEvent(userProfile, {
+          action: 'wallet.update',
+          targetType: 'wallets',
+          targetId: updated.id,
+          summary: `Edit dompet "${updated.name}"`,
+        });
+        showToast(`Dompet "${updated.name}" diperbarui`);
+      })
       .catch((error) => showToast(formatFirebaseErrorMessage(error)));
   };
 
@@ -897,6 +1134,12 @@ export default function App() {
     const target = wallets.find((w) => w.id === walletId);
     void deleteWalletWithMutations(walletId)
       .then(() => {
+        void logAuditEvent(userProfile, {
+          action: 'wallet.delete',
+          targetType: 'wallets',
+          targetId: walletId,
+          summary: `Hapus dompet "${target?.name || walletId}"`,
+        });
         if (target) showToast(`Dompet "${target.name}" dihapus`);
       })
       .catch((error) => showToast(formatFirebaseErrorMessage(error)));
@@ -905,13 +1148,20 @@ export default function App() {
   const handleAddWalletTransaction = (trx: WalletTransaction) => {
     if (!ensureOwnerWritable()) return;
     void createWalletMutationDoc(trx)
-      .then(() =>
+      .then(() => {
+        const wName = wallets.find((w) => w.id === trx.walletId)?.name || 'Dompet';
+        void logAuditEvent(userProfile, {
+          action: 'wallet_mutation.create',
+          targetType: 'walletMutations',
+          targetId: trx.id,
+          summary: `${trx.type === 'income' ? 'Pemasukan' : 'Pengeluaran'} ${wName} · Rp ${Math.round(trx.amount).toLocaleString('id-ID')} (${trx.type === 'income' ? trx.incomeSource : trx.expenseCategory})`,
+        });
         showToast(
           trx.type === 'income'
             ? 'Pemasukan berhasil dicatat ke Firestore'
             : 'Pengeluaran berhasil dicatat ke Firestore'
-        )
-      )
+        );
+      })
       .catch((error) => showToast(formatFirebaseErrorMessage(error)));
   };
 
@@ -923,14 +1173,31 @@ export default function App() {
       return next;
     });
     void updateWalletMutationDoc(updated)
-      .then(() => showToast('Perubahan mutasi disimpan & saldo diperbarui'))
+      .then(() => {
+        void logAuditEvent(userProfile, {
+          action: 'wallet_mutation.update',
+          targetType: 'walletMutations',
+          targetId: updated.id,
+          summary: `Edit mutasi ${updated.type === 'income' ? 'pemasukan' : 'pengeluaran'} · Rp ${Math.round(updated.amount).toLocaleString('id-ID')}`,
+        });
+        showToast('Perubahan mutasi disimpan & saldo diperbarui');
+      })
       .catch((error) => showToast(formatFirebaseErrorMessage(error)));
   };
 
   const handleDeleteWalletTransaction = (trxId: string) => {
     if (!ensureOwnerWritable()) return;
+    const target = walletTransactions.find((t) => t.id === trxId);
     void deleteWalletMutationDoc(trxId)
-      .then(() => showToast('Mutasi dihapus & saldo diperbarui'))
+      .then(() => {
+        void logAuditEvent(userProfile, {
+          action: 'wallet_mutation.delete',
+          targetType: 'walletMutations',
+          targetId: trxId,
+          summary: `Hapus mutasi ${target ? `${target.type === 'income' ? 'pemasukan' : 'pengeluaran'} Rp ${Math.round(target.amount).toLocaleString('id-ID')}` : trxId}`,
+        });
+        showToast('Mutasi dihapus & saldo diperbarui');
+      })
       .catch((error) => showToast(formatFirebaseErrorMessage(error)));
   };
 
@@ -942,7 +1209,15 @@ export default function App() {
     setExpenseCategories(next);
     saveExpenseCategories(next);
     void saveSettingsDoc({ expenseCategories: next }, uid ?? undefined)
-      .then(() => showToast(`Kategori pengeluaran "${category}" ditambahkan`))
+      .then(() => {
+        void logAuditEvent(userProfile, {
+          action: 'settings.expense_category',
+          targetType: 'settings',
+          targetId: 'app',
+          summary: `Tambah kategori pengeluaran "${category}"`,
+        });
+        showToast(`Kategori pengeluaran "${category}" ditambahkan`);
+      })
       .catch((error) => showToast(formatFirebaseErrorMessage(error)));
   };
 
@@ -967,6 +1242,12 @@ export default function App() {
       const next = [...filtered, employee].sort((a, b) => a.name.localeCompare(b.name, 'id'));
       saveEmployees(next);
       return next;
+    });
+    void logAuditEvent(userProfile, {
+      action: 'cashier.register',
+      targetType: 'users',
+      targetId: profile.uid,
+      summary: `Daftarkan profil kasir "${profile.name}" (${profile.email})`,
     });
     showToast(`Profil kasir "${profile.name}" berhasil didaftarkan`);
   };
@@ -1008,6 +1289,12 @@ export default function App() {
         return next;
       });
     }
+    void logAuditEvent(userProfile, {
+      action: 'cashier.update',
+      targetType: 'users',
+      targetId: cashier.uid,
+      summary: `Perbarui profil & tarif kasir "${cashier.name}" (aktif: ${cashier.isActive ? 'ya' : 'tidak'})`,
+    });
     showToast(`Profil & tarif "${cashier.name}" disimpan`);
   };
 
@@ -1059,7 +1346,15 @@ export default function App() {
     setEmployeeWages(nextWages);
     saveEmployeeWages(nextWages);
     void saveSettingsDoc({ employeeWages: nextWages }, uid ?? undefined)
-      .then(() => showToast('Pengaturan upah default disimpan'))
+      .then(() => {
+        void logAuditEvent(userProfile, {
+          action: 'settings.wages',
+          targetType: 'settings',
+          targetId: 'app',
+          summary: `Ubah upah default: Pokok Rp ${Math.round(nextWages.dailyWage).toLocaleString('id-ID')}, Makan Rp ${Math.round(nextWages.mealAllowance).toLocaleString('id-ID')}`,
+        });
+        showToast('Pengaturan upah default disimpan');
+      })
       .catch((error) => showToast(formatFirebaseErrorMessage(error)));
   };
 
@@ -1074,19 +1369,36 @@ export default function App() {
       return next;
     });
     void upsertAttendanceDoc(record)
-      .then(() => showToast(`Catatan kehadiran "${record.employeeName}" disimpan`))
+      .then(() => {
+        void logAuditEvent(userProfile, {
+          action: 'attendance_record.save',
+          targetType: 'employeeAttendance',
+          targetId: record.id,
+          summary: `Simpan rekap upah "${record.employeeName}" (${record.date}) · Rp ${Math.round(record.total).toLocaleString('id-ID')}`,
+        });
+        showToast(`Catatan kehadiran "${record.employeeName}" disimpan`);
+      })
       .catch((error) => showToast(formatFirebaseErrorMessage(error)));
   };
 
   const handleDeleteAttendance = (recordId: string) => {
     if (!ensureOwnerWritable()) return;
+    const target = employeeAttendance.find((r) => r.id === recordId);
     setEmployeeAttendance((prev) => {
       const next = prev.filter((r) => r.id !== recordId);
       saveEmployeeAttendance(next);
       return next;
     });
     void deleteAttendanceDoc(recordId)
-      .then(() => showToast('Catatan kehadiran dihapus'))
+      .then(() => {
+        void logAuditEvent(userProfile, {
+          action: 'attendance_record.delete',
+          targetType: 'employeeAttendance',
+          targetId: recordId,
+          summary: `Hapus rekap upah ${target ? `"${target.employeeName}" (${target.date})` : recordId}`,
+        });
+        showToast('Catatan kehadiran dihapus');
+      })
       .catch((error) => showToast(formatFirebaseErrorMessage(error)));
   };
 
@@ -1098,6 +1410,12 @@ export default function App() {
     const saved = await saveAttendanceSettingsDoc(next, userProfile);
     setAttendanceSettings(saved);
     saveAttendanceSettings(saved);
+    void logAuditEvent(userProfile, {
+      action: 'settings.attendance',
+      targetType: 'settings',
+      targetId: 'attendance',
+      summary: `Pengaturan jam absen: ${saved.enabled ? 'Aktif' : 'Libur/Nonaktif'} · Mulai ${saved.startTime} (toleransi ${saved.lateToleranceMinutes}m)`,
+    });
     showToast('Pengaturan jam absen disimpan ke Firestore');
   };
 
@@ -1110,6 +1428,12 @@ export default function App() {
       return [saved, ...filtered].sort((a, b) =>
         (b.submittedAt || '').localeCompare(a.submittedAt || '')
       );
+    });
+    void logAuditEvent(userProfile, {
+      action: 'attendance.submit',
+      targetType: 'attendanceSubmissions',
+      targetId: saved.id,
+      summary: `Ajukan absen selfie (${saved.date})${saved.isLate ? ` · Telat ${saved.lateMinutes} menit` : ' · Tepat waktu'}`,
     });
     showToast('Pengajuan absen selfie terkirim, menunggu konfirmasi Owner');
   };
@@ -1156,6 +1480,12 @@ export default function App() {
       saveEmployeeAttendance(next);
       return next;
     });
+    void logAuditEvent(userProfile, {
+      action: 'attendance.approve',
+      targetType: 'attendanceSubmissions',
+      targetId: submission.id,
+      summary: `Setujui absen "${attendanceRecord.employeeName}" (${submission.date}) · Upah Rp ${Math.round(attendanceRecord.total).toLocaleString('id-ID')}`,
+    });
     showToast(`Absen ${attendanceRecord.employeeName} disetujui & masuk rekap upah`);
   };
 
@@ -1166,6 +1496,7 @@ export default function App() {
     if (!ensureOwnerWritable()) {
       throw new Error('Aksi ini hanya dapat dilakukan oleh akun Owner.');
     }
+    const target = attendanceSubmissions.find((s) => s.id === submissionId);
     const meta = await rejectAttendanceSubmissionDoc(submissionId, ownerNote, userProfile);
     setAttendanceSubmissions((prev) =>
       prev.map((s) =>
@@ -1180,14 +1511,107 @@ export default function App() {
           : s
       )
     );
+    void logAuditEvent(userProfile, {
+      action: 'attendance.reject',
+      targetType: 'attendanceSubmissions',
+      targetId: submissionId,
+      summary: `Tolak absen "${target?.employeeName || submissionId}"${ownerNote ? ` · Alasan: ${ownerNote}` : ''}`,
+    });
     showToast('Pengajuan absen ditolak');
   };
 
   const handleDeleteSubmission = async (submissionId: string): Promise<void> => {
     if (!ensureOwnerWritable()) return;
+    const target = attendanceSubmissions.find((s) => s.id === submissionId);
     await deleteAttendanceSubmissionDoc(submissionId, userProfile);
     setAttendanceSubmissions((prev) => prev.filter((s) => s.id !== submissionId));
+    void logAuditEvent(userProfile, {
+      action: 'attendance.delete',
+      targetType: 'attendanceSubmissions',
+      targetId: submissionId,
+      summary: `Hapus pengajuan absen "${target?.employeeName || submissionId}"`,
+    });
     showToast('Pengajuan absen dihapus');
+  };
+
+  // Owner Settings handlers: Password reset & Kasir notes CRUD
+  const handleResetCashierPassword = async (
+    cashier: UserProfile
+  ): Promise<ResetPasswordResult> => {
+    if (!ensureOwnerWritable()) {
+      throw new Error('Aksi ini hanya dapat dilakukan oleh akun Owner.');
+    }
+    const res = await resetCashierPasswordOrFallback(cashier, userProfile);
+    setCashierUsers((prev) =>
+      prev.map((u) =>
+        u.uid === cashier.uid
+          ? {
+              ...u,
+              mustChangePassword: res.mustChangePassword,
+              resetRequestedAt: res.resetRequestedAt,
+              resetCompletedAt: res.resetCompletedAt,
+              resetRequestedBy: userProfile?.name || userProfile?.email || userProfile?.uid || null,
+            }
+          : u
+      )
+    );
+    showToast(res.message);
+    return res;
+  };
+
+  const handleCreateKasirNote = async (payload: KasirNotePayload): Promise<void> => {
+    if (!ensureOwnerWritable()) {
+      throw new Error('Aksi ini hanya dapat dilakukan oleh akun Owner.');
+    }
+    const created = await createKasirNoteDoc(payload, userProfile);
+    setKasirNotes((prev) => [created, ...prev.filter((n) => n.id !== created.id)]);
+    void logAuditEvent(userProfile, {
+      action: 'kasir_note.create',
+      targetType: 'kasirNotes',
+      targetId: created.id,
+      summary: `Buat catatan kasir "${created.title}" (target: ${created.targetType === 'all' ? 'Semua Kasir' : created.targetName || created.targetUid})`,
+    });
+    showToast(`Catatan "${created.title}" ditambahkan`);
+  };
+
+  const handleUpdateKasirNote = async (
+    existing: KasirNote,
+    payload: KasirNotePayload
+  ): Promise<void> => {
+    if (!ensureOwnerWritable()) {
+      throw new Error('Aksi ini hanya dapat dilakukan oleh akun Owner.');
+    }
+    const updated = await updateKasirNoteDoc(existing, payload, userProfile);
+    setKasirNotes((prev) =>
+      prev
+        .map((n) => (n.id === updated.id ? updated : n))
+        .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
+    );
+    void logAuditEvent(userProfile, {
+      action: 'kasir_note.update',
+      targetType: 'kasirNotes',
+      targetId: updated.id,
+      summary: `Edit catatan kasir "${updated.title}" (aktif: ${updated.isActive ? 'ya' : 'tidak'})`,
+    });
+    showToast(`Catatan "${updated.title}" diperbarui`);
+  };
+
+  const handleDeleteKasirNote = async (noteId: string): Promise<void> => {
+    if (!ensureOwnerWritable()) return;
+    const target = kasirNotes.find((n) => n.id === noteId);
+    try {
+      await deleteKasirNoteDoc(noteId, userProfile);
+      setKasirNotes((prev) => prev.filter((n) => n.id !== noteId));
+      void logAuditEvent(userProfile, {
+        action: 'kasir_note.delete',
+        targetType: 'kasirNotes',
+        targetId: noteId,
+        summary: `Hapus catatan kasir "${target?.title || noteId}"`,
+      });
+      showToast('Catatan kasir dihapus');
+    } catch (error) {
+      showToast(formatFirebaseErrorMessage(error));
+    }
   };
 
   // Settings handlers (Paper Size & QRIS)
@@ -1195,9 +1619,18 @@ export default function App() {
     setPaperSize(size);
     savePaperSize(size);
     if (isOwnerRole) {
-      void saveSettingsDoc({ paperSize: size }, uid ?? undefined).catch(() => {
-        // Silent fallback to local cache for non-critical preference
-      });
+      void saveSettingsDoc({ paperSize: size }, uid ?? undefined)
+        .then(() => {
+          void logAuditEvent(userProfile, {
+            action: 'settings.paper',
+            targetType: 'settings',
+            targetId: 'app',
+            summary: `Ubah ukuran kertas struk menjadi ${size}`,
+          });
+        })
+        .catch(() => {
+          // Silent fallback to local cache for non-critical preference
+        });
     }
   };
 
@@ -1214,9 +1647,15 @@ export default function App() {
     setQrisImage(dataUrl);
     saveQrisImage(dataUrl);
     void saveSettingsDoc({ qrisImage: dataUrl }, uid ?? undefined)
-      .then(() =>
-        showToast(dataUrl ? 'Gambar QRIS disimpan ke Firestore' : 'QRIS direset ke default')
-      )
+      .then(() => {
+        void logAuditEvent(userProfile, {
+          action: 'settings.qris',
+          targetType: 'settings',
+          targetId: 'app',
+          summary: dataUrl ? 'Perbarui gambar QRIS toko' : 'Reset gambar QRIS ke default',
+        });
+        showToast(dataUrl ? 'Gambar QRIS disimpan ke Firestore' : 'QRIS direset ke default');
+      })
       .catch((error) => showToast(formatFirebaseErrorMessage(error)));
   };
 
@@ -1238,12 +1677,14 @@ export default function App() {
 
   const navItems: { id: AppTab; label: string }[] = isOwnerRole
     ? [
+        { id: 'dashboard', label: 'Dashboard' },
         { id: 'kasir', label: 'Kasir' },
         { id: 'pesanan', label: 'Pesanan' },
-        { id: 'menu', label: 'Kelola Menu' },
+        { id: 'menu', label: 'Menu' },
         { id: 'dompet', label: 'Dompet' },
         { id: 'laporan', label: 'Laporan' },
         { id: 'karyawan', label: 'Karyawan' },
+        { id: 'pengaturan', label: 'Pengaturan' },
       ]
     : [
         { id: 'kasir', label: 'Kasir' },
@@ -1322,7 +1763,7 @@ export default function App() {
           {/* Zone 1: Single-line Brand */}
           <button
             type="button"
-            onClick={() => setActiveTab('kasir')}
+            onClick={() => setActiveTab(isOwnerRole ? 'dashboard' : 'kasir')}
             className="flex shrink-0 items-center gap-2.5 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0F766E]"
           >
             <SekopLogo className="h-8 w-8 shrink-0" />
@@ -1332,7 +1773,7 @@ export default function App() {
           </button>
 
           {/* Zone 2: Primary navigation tabs (desktop) */}
-          <nav className="hidden items-center gap-5 md:flex lg:gap-7" aria-label="Navigasi utama">
+          <nav className="pos-scroll hidden items-center gap-3 overflow-x-auto md:flex lg:gap-5 xl:gap-6" aria-label="Navigasi utama">
             {navItems.map((item) => {
               const isActive = activeTab === item.id;
               return (
@@ -1340,7 +1781,7 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => setActiveTab(item.id)}
-                  className={`relative flex h-[61px] shrink-0 items-center gap-1.5 whitespace-nowrap px-1 text-sm font-semibold transition-colors ${
+                  className={`relative flex h-[61px] shrink-0 items-center gap-1.5 whitespace-nowrap px-0.5 text-xs font-semibold transition-colors lg:text-[13px] xl:text-sm ${
                     isActive
                       ? 'text-[#0F766E]'
                       : 'text-[#4B5563] hover:text-[#111827]'
@@ -1379,6 +1820,22 @@ export default function App() {
               <span className="hidden sm:inline">{statusMeta.label}</span>
             </span>
 
+            {isOwnerRole && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('pengaturan')}
+                className={`inline-flex h-[36px] w-[36px] items-center justify-center rounded-lg border transition-colors md:hidden ${
+                  activeTab === 'pengaturan'
+                    ? 'border-[#0F766E] bg-[#F0FDFA] text-[#0F766E]'
+                    : 'border-[#E5E7EB] bg-white text-[#4B5563] hover:bg-[#F3F4F6]'
+                }`}
+                aria-label="Pengaturan Owner"
+                title="Pengaturan"
+              >
+                <Settings className="h-4 w-4" />
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => void handleSignOut()}
@@ -1391,6 +1848,21 @@ export default function App() {
           </div>
         </div>
       </header>
+
+      {/* Password change reminder banner for kasir flagged by Owner */}
+      {!isOwnerRole && userProfile?.mustChangePassword && (
+        <div
+          role="status"
+          className="no-print border-b border-[#FDE68A] bg-[#FFFBEB] px-4 py-2 text-xs font-medium text-[#92400E] print:hidden"
+        >
+          <div className="mx-auto flex max-w-[1440px] items-center justify-center gap-2 text-center">
+            <KeyRound className="h-3.5 w-3.5 shrink-0" />
+            <span>
+              Owner meminta Anda mengganti password akun. Segera hubungi Owner untuk pembaruan keamanan akun.
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Offline / Sync Warning Strip (only when offline or Firestore error) */}
       {(effectiveConnectionStatus === 'offline' || effectiveConnectionStatus === 'error') && (
@@ -1437,6 +1909,27 @@ export default function App() {
 
       {/* Main Content */}
       <main className="flex flex-1 flex-col">
+        {activeTab === 'dashboard' &&
+          (isOwnerRole ? (
+            <OwnerDashboardView
+              userProfile={userProfile}
+              transactions={transactions}
+              menuItems={menuItems}
+              wallets={wallets}
+              walletTransactions={walletTransactions}
+              employees={employees}
+              employeeAttendance={employeeAttendance}
+              attendanceSubmissions={attendanceSubmissions}
+              onNavigate={setActiveTab}
+              onReprintTransaction={(trx) =>
+                setActiveReceipt({ transaction: trx, mode: 'reprint' })
+              }
+              onUpdateTransaction={handleUpdateTransaction}
+            />
+          ) : (
+            <OwnerAccessDenied featureName="Dashboard Owner" userProfile={userProfile} />
+          ))}
+
         {activeTab === 'kasir' && (
           <PosView
             menuItems={menuItems}
@@ -1444,6 +1937,7 @@ export default function App() {
             cart={cart}
             qrisImage={qrisImage}
             userProfile={userProfile}
+            kasirNotes={!isOwnerRole ? myKasirNotes : []}
             onAddToCart={handleAddToCart}
             onUpdateQty={handleUpdateQty}
             onRemoveFromCart={handleRemoveFromCart}
@@ -1541,6 +2035,24 @@ export default function App() {
             onDeleteSubmission={handleDeleteSubmission}
           />
         )}
+
+        {activeTab === 'pengaturan' &&
+          (isOwnerRole ? (
+            <SettingsView
+              userProfile={userProfile}
+              cashierUsers={cashierUsers}
+              employees={employees}
+              wageSettings={employeeWages}
+              kasirNotes={kasirNotes}
+              auditLogs={auditLogs}
+              onResetCashierPassword={handleResetCashierPassword}
+              onCreateKasirNote={handleCreateKasirNote}
+              onUpdateKasirNote={handleUpdateKasirNote}
+              onDeleteKasirNote={handleDeleteKasirNote}
+            />
+          ) : (
+            <OwnerAccessDenied featureName="Pengaturan Owner" userProfile={userProfile} />
+          ))}
       </main>
 
       {/* Mobile Bottom Navigation Bar */}
@@ -1550,29 +2062,46 @@ export default function App() {
       >
         <div
           className={`grid h-16 items-center ${
-            isOwnerRole ? 'grid-cols-6' : 'grid-cols-3'
+            isOwnerRole ? 'grid-cols-7' : 'grid-cols-3'
           }`}
         >
+          {isOwnerRole && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('dashboard')}
+              className={`flex h-full flex-col items-center justify-center gap-0.5 transition-colors ${
+                activeTab === 'dashboard' ? 'text-[#0F766E]' : 'text-[#6B7280]'
+              }`}
+            >
+              <LayoutDashboard className="h-[18px] w-[18px]" />
+              <span className="text-[9px] font-semibold">Dash</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setActiveTab('kasir')}
-            className={`flex h-full flex-col items-center justify-center gap-1 transition-colors ${
+            className={`flex h-full flex-col items-center justify-center gap-0.5 transition-colors ${
               activeTab === 'kasir' ? 'text-[#0F766E]' : 'text-[#6B7280]'
             }`}
           >
-            <Store className="h-5 w-5" />
-            <span className="text-[10px] font-semibold">Kasir</span>
+            <Store className={isOwnerRole ? 'h-[18px] w-[18px]' : 'h-5 w-5'} />
+            <span className={isOwnerRole ? 'text-[9px] font-semibold' : 'text-[10px] font-semibold'}>
+              Kasir
+            </span>
           </button>
 
           <button
             type="button"
             onClick={() => setActiveTab('pesanan')}
-            className={`flex h-full flex-col items-center justify-center gap-1 transition-colors ${
+            className={`flex h-full flex-col items-center justify-center gap-0.5 transition-colors ${
               activeTab === 'pesanan' ? 'text-[#0F766E]' : 'text-[#6B7280]'
             }`}
           >
-            <ClipboardList className="h-5 w-5" />
-            <span className="text-[10px] font-semibold">Pesanan</span>
+            <ClipboardList className={isOwnerRole ? 'h-[18px] w-[18px]' : 'h-5 w-5'} />
+            <span className={isOwnerRole ? 'text-[9px] font-semibold' : 'text-[10px] font-semibold'}>
+              {isOwnerRole ? 'Order' : 'Pesanan'}
+            </span>
           </button>
 
           {isOwnerRole && (
@@ -1580,45 +2109,45 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setActiveTab('menu')}
-                className={`flex h-full flex-col items-center justify-center gap-1 transition-colors ${
+                className={`flex h-full flex-col items-center justify-center gap-0.5 transition-colors ${
                   activeTab === 'menu' ? 'text-[#0F766E]' : 'text-[#6B7280]'
                 }`}
               >
-                <UtensilsCrossed className="h-5 w-5" />
-                <span className="text-[10px] font-semibold">Menu</span>
+                <UtensilsCrossed className="h-[18px] w-[18px]" />
+                <span className="text-[9px] font-semibold">Menu</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setActiveTab('dompet')}
-                className={`flex h-full flex-col items-center justify-center gap-1 transition-colors ${
+                className={`flex h-full flex-col items-center justify-center gap-0.5 transition-colors ${
                   activeTab === 'dompet' ? 'text-[#0F766E]' : 'text-[#6B7280]'
                 }`}
               >
-                <Wallet className="h-5 w-5" />
-                <span className="text-[10px] font-semibold">Dompet</span>
+                <Wallet className="h-[18px] w-[18px]" />
+                <span className="text-[9px] font-semibold">Dompet</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setActiveTab('laporan')}
-                className={`flex h-full flex-col items-center justify-center gap-1 transition-colors ${
+                className={`flex h-full flex-col items-center justify-center gap-0.5 transition-colors ${
                   activeTab === 'laporan' ? 'text-[#0F766E]' : 'text-[#6B7280]'
                 }`}
               >
-                <BarChart3 className="h-5 w-5" />
-                <span className="text-[10px] font-semibold">Laporan</span>
+                <BarChart3 className="h-[18px] w-[18px]" />
+                <span className="text-[9px] font-semibold">Lapor</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setActiveTab('karyawan')}
-                className={`flex h-full flex-col items-center justify-center gap-1 transition-colors ${
+                className={`flex h-full flex-col items-center justify-center gap-0.5 transition-colors ${
                   activeTab === 'karyawan' ? 'text-[#0F766E]' : 'text-[#6B7280]'
                 }`}
               >
-                <Users className="h-5 w-5" />
-                <span className="text-[10px] font-semibold">Karyawan</span>
+                <Users className="h-[18px] w-[18px]" />
+                <span className="text-[9px] font-semibold">Staf</span>
               </button>
             </>
           )}
@@ -1626,7 +2155,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setActiveTab('karyawan')}
-              className={`flex h-full flex-col items-center justify-center gap-1 transition-colors ${
+              className={`flex h-full flex-col items-center justify-center gap-0.5 transition-colors ${
                 activeTab === 'karyawan' ? 'text-[#0F766E]' : 'text-[#6B7280]'
               }`}
             >

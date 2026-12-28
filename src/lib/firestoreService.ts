@@ -14,14 +14,19 @@ import {
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { db, OperationType, buildFirestoreErrorInfo } from './firebase';
+import { auth, db, OperationType, buildFirestoreErrorInfo } from './firebase';
 import {
   AppSettingsDoc,
   AttendanceSettings,
   AttendanceSubmission,
+  AuditAction,
+  AuditLogEntry,
   CategoryItem,
   EmployeeAttendance,
   EmployeeItem,
+  KasirNote,
+  KasirNotePriority,
+  KasirNoteTarget,
   MenuItem,
   Transaction,
   UserProfile,
@@ -49,6 +54,8 @@ export const COLLECTIONS = {
   ATTENDANCE_SUBMISSIONS: 'attendanceSubmissions',
   SETTINGS: 'settings',
   USERS: 'users',
+  KASIR_NOTES: 'kasirNotes',
+  AUDIT_LOGS: 'auditLogs',
 } as const;
 
 export const APP_SETTINGS_DOC_ID = 'app';
@@ -93,6 +100,13 @@ export async function fetchUserProfile(uid: string): Promise<UserProfileResult> 
         name: typeof data.name === 'string' && data.name.trim() ? data.name.trim() : 'Pengguna',
         role: normalizedRole,
         isActive: data.isActive !== false,
+        mustChangePassword: data.mustChangePassword === true,
+        resetRequestedAt:
+          typeof data.resetRequestedAt === 'string' ? data.resetRequestedAt : null,
+        resetRequestedBy:
+          typeof data.resetRequestedBy === 'string' ? data.resetRequestedBy : null,
+        resetCompletedAt:
+          typeof data.resetCompletedAt === 'string' ? data.resetCompletedAt : null,
       },
     };
   } catch (error) {
@@ -130,6 +144,13 @@ export function subscribeUserProfile(
                 : 'Pengguna',
             role: normalizedRole,
             isActive: data.isActive !== false,
+            mustChangePassword: data.mustChangePassword === true,
+            resetRequestedAt:
+              typeof data.resetRequestedAt === 'string' ? data.resetRequestedAt : null,
+            resetRequestedBy:
+              typeof data.resetRequestedBy === 'string' ? data.resetRequestedBy : null,
+            resetCompletedAt:
+              typeof data.resetCompletedAt === 'string' ? data.resetCompletedAt : null,
           },
         },
         fromCache
@@ -1105,6 +1126,13 @@ export function subscribeCashierUsers({
                 : 'Kasir',
             role: 'kasir' as UserRole,
             isActive: data.isActive !== false,
+            mustChangePassword: data.mustChangePassword === true,
+            resetRequestedAt:
+              typeof data.resetRequestedAt === 'string' ? data.resetRequestedAt : null,
+            resetRequestedBy:
+              typeof data.resetRequestedBy === 'string' ? data.resetRequestedBy : null,
+            resetCompletedAt:
+              typeof data.resetCompletedAt === 'string' ? data.resetCompletedAt : null,
           };
         })
         .sort((a, b) => a.name.localeCompare(b.name, 'id'));
@@ -1288,5 +1316,437 @@ export async function updateCashierProfileAndWageBatch(
   }
 }
 
+// ---------- Audit Logs (Append-only, Owner read) ----------
 
+export interface AuditEventInput {
+  action: AuditAction;
+  targetType: string;
+  targetId: string;
+  summary: string;
+}
 
+/**
+ * Centralized audit logger writing immutable events to auditLogs/{logId}.
+ * Fails softly (warns in console) so live POS operations are never blocked
+ * by transient offline states or pending Firestore rules updates.
+ */
+export async function logAuditEvent(
+  actor: UserProfile | null | undefined,
+  event: AuditEventInput
+): Promise<void> {
+  if (!actor || !actor.uid || !actor.isActive) return;
+  if (!auth.currentUser || auth.currentUser.uid !== actor.uid) return;
+
+  const nowIso = new Date().toISOString();
+  const id = `log_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const entry: AuditLogEntry = {
+    id,
+    actorUid: actor.uid,
+    actorName: (actor.name || actor.email || 'Pengguna').trim().slice(0, 120),
+    actorRole: actor.role === 'owner' ? 'owner' : 'kasir',
+    action: event.action,
+    targetType: event.targetType.trim().slice(0, 60) || 'system',
+    targetId: event.targetId.trim().slice(0, 160) || '-',
+    summary: event.summary.trim().slice(0, 400) || event.action,
+    createdAt: nowIso,
+  };
+
+  try {
+    await setDoc(doc(db, COLLECTIONS.AUDIT_LOGS, id), entry);
+  } catch (error) {
+    console.warn(
+      'Audit log write skipped:',
+      error instanceof Error ? error.message : String(error)
+    );
+  }
+}
+
+export function subscribeAuditLogs({
+  onData,
+  onError,
+}: SnapshotCallbacks<AuditLogEntry>): Unsubscribe {
+  const path = COLLECTIONS.AUDIT_LOGS;
+  const q = query(
+    collection(db, path),
+    orderBy('createdAt', 'desc'),
+    limit(500)
+  );
+  return onSnapshot(
+    q,
+    { includeMetadataChanges: true },
+    (snap) => {
+      const list = snap.docs.map((d) => ({
+        ...(d.data() as AuditLogEntry),
+        id: d.id,
+      }));
+      onData(list, snap.metadata.fromCache);
+    },
+    (error) => {
+      const msg = logAndExtract(error, OperationType.LIST, path);
+      onError(error, msg);
+    }
+  );
+}
+
+// ---------- Kasir Dashboard Notes (Owner CRUD, Kasir targeted read) ----------
+
+function normalizeKasirNote(id: string, raw: Partial<KasirNote>): KasirNote {
+  const priority: KasirNotePriority =
+    raw.priority === 'urgent'
+      ? 'urgent'
+      : raw.priority === 'important'
+        ? 'important'
+        : 'info';
+  const targetType: KasirNoteTarget = raw.targetType === 'specific' ? 'specific' : 'all';
+  return {
+    id,
+    title: typeof raw.title === 'string' ? raw.title : '',
+    content: typeof raw.content === 'string' ? raw.content : '',
+    priority,
+    targetType,
+    targetUid:
+      targetType === 'specific' && typeof raw.targetUid === 'string' ? raw.targetUid : null,
+    targetName:
+      targetType === 'specific' && typeof raw.targetName === 'string' ? raw.targetName : null,
+    isActive: raw.isActive !== false,
+    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : new Date().toISOString(),
+    createdByUid: typeof raw.createdByUid === 'string' ? raw.createdByUid : '',
+    createdByName: typeof raw.createdByName === 'string' ? raw.createdByName : 'Owner',
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : new Date().toISOString(),
+    updatedByUid: typeof raw.updatedByUid === 'string' ? raw.updatedByUid : '',
+    updatedByName: typeof raw.updatedByName === 'string' ? raw.updatedByName : 'Owner',
+  };
+}
+
+export function subscribeKasirNotes({
+  onData,
+  onError,
+}: SnapshotCallbacks<KasirNote>): Unsubscribe {
+  const path = COLLECTIONS.KASIR_NOTES;
+  const q = query(collection(db, path), limit(200));
+  return onSnapshot(
+    q,
+    { includeMetadataChanges: true },
+    (snap) => {
+      const list = snap.docs
+        .map((d) => normalizeKasirNote(d.id, d.data() as Partial<KasirNote>))
+        .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+      onData(list, snap.metadata.fromCache);
+    },
+    (error) => {
+      const msg = logAndExtract(error, OperationType.LIST, path);
+      onError(error, msg);
+    }
+  );
+}
+
+/**
+ * Subscribes a kasir strictly to active notes targeted to "all" or their own UID.
+ * Uses two equality queries so Firestore Rules can prove authorization without composite indexes.
+ */
+export function subscribeMyKasirNotes(
+  userUid: string,
+  { onData, onError }: SnapshotCallbacks<KasirNote>
+): Unsubscribe {
+  const path = COLLECTIONS.KASIR_NOTES;
+  let allNotes: KasirNote[] = [];
+  let myNotes: KasirNote[] = [];
+  let allFromCache = true;
+  let myFromCache = true;
+
+  const emit = () => {
+    const merged = new Map<string, KasirNote>();
+    for (const n of allNotes) merged.set(n.id, n);
+    for (const n of myNotes) merged.set(n.id, n);
+    const list = Array.from(merged.values()).sort((a, b) =>
+      (b.updatedAt || '').localeCompare(a.updatedAt || '')
+    );
+    onData(list, allFromCache && myFromCache);
+  };
+
+  const qAll = query(
+    collection(db, path),
+    where('isActive', '==', true),
+    where('targetType', '==', 'all'),
+    limit(50)
+  );
+  const qMine = query(
+    collection(db, path),
+    where('isActive', '==', true),
+    where('targetUid', '==', userUid),
+    limit(50)
+  );
+
+  const unsubAll = onSnapshot(
+    qAll,
+    { includeMetadataChanges: true },
+    (snap) => {
+      allNotes = snap.docs.map((d) => normalizeKasirNote(d.id, d.data() as Partial<KasirNote>));
+      allFromCache = snap.metadata.fromCache;
+      emit();
+    },
+    (error) => {
+      const msg = logAndExtract(error, OperationType.LIST, path);
+      onError(error, msg);
+    }
+  );
+
+  const unsubMine = onSnapshot(
+    qMine,
+    { includeMetadataChanges: true },
+    (snap) => {
+      myNotes = snap.docs.map((d) => normalizeKasirNote(d.id, d.data() as Partial<KasirNote>));
+      myFromCache = snap.metadata.fromCache;
+      emit();
+    },
+    (error) => {
+      const msg = logAndExtract(error, OperationType.LIST, path);
+      onError(error, msg);
+    }
+  );
+
+  return () => {
+    unsubAll();
+    unsubMine();
+  };
+}
+
+export interface KasirNotePayload {
+  title: string;
+  content: string;
+  priority: KasirNotePriority;
+  targetType: KasirNoteTarget;
+  targetUid: string | null;
+  targetName: string | null;
+  isActive: boolean;
+}
+
+export async function createKasirNoteDoc(
+  payload: KasirNotePayload,
+  actor: UserProfile | null | undefined
+): Promise<KasirNote> {
+  const owner = assertActiveOwner(actor, 'membuat catatan kasir');
+  const title = payload.title.trim().slice(0, 120);
+  const content = payload.content.trim().slice(0, 1000);
+  if (!title || !content) {
+    throw new Error('Judul dan isi catatan wajib diisi.');
+  }
+  if (payload.targetType === 'specific' && !payload.targetUid) {
+    throw new Error('Pilih akun kasir tujuan terlebih dahulu.');
+  }
+
+  const nowIso = new Date().toISOString();
+  const id = `note_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const ownerName = (owner.name || owner.email || 'Owner').trim();
+  const note: KasirNote = {
+    id,
+    title,
+    content,
+    priority: payload.priority,
+    targetType: payload.targetType,
+    targetUid: payload.targetType === 'specific' ? payload.targetUid : null,
+    targetName: payload.targetType === 'specific' ? payload.targetName : null,
+    isActive: payload.isActive,
+    createdAt: nowIso,
+    createdByUid: owner.uid,
+    createdByName: ownerName,
+    updatedAt: nowIso,
+    updatedByUid: owner.uid,
+    updatedByName: ownerName,
+  };
+
+  const path = `${COLLECTIONS.KASIR_NOTES}/${id}`;
+  try {
+    await setDoc(doc(db, COLLECTIONS.KASIR_NOTES, id), note);
+    return note;
+  } catch (error) {
+    logAndExtract(error, OperationType.CREATE, path);
+    throw error;
+  }
+}
+
+export async function updateKasirNoteDoc(
+  existing: KasirNote,
+  payload: KasirNotePayload,
+  actor: UserProfile | null | undefined
+): Promise<KasirNote> {
+  const owner = assertActiveOwner(actor, 'mengubah catatan kasir');
+  const title = payload.title.trim().slice(0, 120);
+  const content = payload.content.trim().slice(0, 1000);
+  if (!title || !content) {
+    throw new Error('Judul dan isi catatan wajib diisi.');
+  }
+  if (payload.targetType === 'specific' && !payload.targetUid) {
+    throw new Error('Pilih akun kasir tujuan terlebih dahulu.');
+  }
+
+  const nowIso = new Date().toISOString();
+  const ownerName = (owner.name || owner.email || 'Owner').trim();
+  const updated: KasirNote = {
+    ...existing,
+    title,
+    content,
+    priority: payload.priority,
+    targetType: payload.targetType,
+    targetUid: payload.targetType === 'specific' ? payload.targetUid : null,
+    targetName: payload.targetType === 'specific' ? payload.targetName : null,
+    isActive: payload.isActive,
+    updatedAt: nowIso,
+    updatedByUid: owner.uid,
+    updatedByName: ownerName,
+  };
+
+  const path = `${COLLECTIONS.KASIR_NOTES}/${existing.id}`;
+  try {
+    await updateDoc(doc(db, COLLECTIONS.KASIR_NOTES, existing.id), {
+      title: updated.title,
+      content: updated.content,
+      priority: updated.priority,
+      targetType: updated.targetType,
+      targetUid: updated.targetUid,
+      targetName: updated.targetName,
+      isActive: updated.isActive,
+      updatedAt: updated.updatedAt,
+      updatedByUid: updated.updatedByUid,
+      updatedByName: updated.updatedByName,
+      createdByUid: existing.createdByUid,
+      createdByName: existing.createdByName,
+    });
+    return updated;
+  } catch (error) {
+    logAndExtract(error, OperationType.UPDATE, path);
+    throw error;
+  }
+}
+
+export async function deleteKasirNoteDoc(
+  noteId: string,
+  actor: UserProfile | null | undefined
+): Promise<void> {
+  assertActiveOwner(actor, 'menghapus catatan kasir');
+  const path = `${COLLECTIONS.KASIR_NOTES}/${noteId}`;
+  try {
+    await deleteDoc(doc(db, COLLECTIONS.KASIR_NOTES, noteId));
+  } catch (error) {
+    logAndExtract(error, OperationType.DELETE, path);
+    throw error;
+  }
+}
+
+// ---------- Owner-only Cashier Password Reset (Protected Endpoint + Safe Fallback) ----------
+
+export interface ResetPasswordResult {
+  mode: 'backend' | 'fallback';
+  mustChangePassword: boolean;
+  resetRequestedAt: string | null;
+  resetCompletedAt: string | null;
+  message: string;
+}
+
+function isSafeEndpointUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('/')) return !trimmed.startsWith('//');
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Triggers a protected Cloud Function endpoint (VITE_RESET_PASSWORD_ENDPOINT) verified
+ * via Firebase ID token and server-side owner role check to reset a cashier password
+ * to the default ("sekop69"). When the endpoint is not configured or unreachable,
+ * safely falls back to marking mustChangePassword: true and resetRequestedAt on
+ * users/{uid} without exposing any Admin credentials in frontend code.
+ */
+export async function resetCashierPasswordOrFallback(
+  cashier: UserProfile,
+  actor: UserProfile | null | undefined
+): Promise<ResetPasswordResult> {
+  const owner = assertActiveOwner(actor, 'mereset password akun kasir');
+  if (cashier.role !== 'kasir') {
+    throw new Error('Reset password cepat hanya tersedia untuk akun ber-role kasir.');
+  }
+
+  const nowIso = new Date().toISOString();
+  const actorLabel = (owner.name || owner.email || owner.uid).trim();
+  const endpointRaw = String(import.meta.env.VITE_RESET_PASSWORD_ENDPOINT ?? '').trim();
+
+  if (endpointRaw && isSafeEndpointUrl(endpointRaw) && auth.currentUser) {
+    try {
+      const idToken = await auth.currentUser.getIdToken();
+      const response = await fetch(endpointRaw, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          targetUid: cashier.uid,
+          action: 'reset_to_default',
+        }),
+      });
+
+      if (response.ok) {
+        await updateDoc(doc(db, COLLECTIONS.USERS, cashier.uid), {
+          mustChangePassword: true,
+          resetRequestedAt: null,
+          resetRequestedBy: actorLabel,
+          resetCompletedAt: nowIso,
+          updatedAt: nowIso,
+          updatedBy: owner.email || actorLabel,
+        });
+        await logAuditEvent(owner, {
+          action: 'cashier.reset_password',
+          targetType: 'users',
+          targetId: cashier.uid,
+          summary: `Reset password akun kasir "${cashier.name}" (${cashier.email}) ke default via endpoint server`,
+        });
+        return {
+          mode: 'backend',
+          mustChangePassword: true,
+          resetRequestedAt: null,
+          resetCompletedAt: nowIso,
+          message: `Password "${cashier.name}" berhasil direset ke default melalui endpoint server.`,
+        };
+      }
+    } catch (error) {
+      console.warn(
+        'Reset password endpoint unavailable, falling back to Firestore flag:',
+        error instanceof Error ? error.message : String(error)
+      );
+    }
+  }
+
+  // Safe client fallback: flag mustChangePassword & resetRequestedAt without admin credentials
+  const userRef = doc(db, COLLECTIONS.USERS, cashier.uid);
+  const path = `${COLLECTIONS.USERS}/${cashier.uid}`;
+  try {
+    await updateDoc(userRef, {
+      mustChangePassword: true,
+      resetRequestedAt: nowIso,
+      resetRequestedBy: actorLabel,
+      updatedAt: nowIso,
+      updatedBy: owner.email || actorLabel,
+    });
+    await logAuditEvent(owner, {
+      action: 'cashier.reset_password_request',
+      targetType: 'users',
+      targetId: cashier.uid,
+      summary: `Permintaan reset password default untuk kasir "${cashier.name}" (${cashier.email}) dicatat (endpoint server belum aktif)`,
+    });
+    return {
+      mode: 'fallback',
+      mustChangePassword: true,
+      resetRequestedAt: nowIso,
+      resetCompletedAt: null,
+      message: `Endpoint reset belum terpasang. Permintaan reset & tanda wajib ganti password untuk "${cashier.name}" telah dicatat.`,
+    };
+  } catch (error) {
+    logAndExtract(error, OperationType.UPDATE, path);
+    throw error;
+  }
+}

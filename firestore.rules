@@ -226,6 +226,56 @@ service cloud.firestore {
       allow create, update, delete: if isOwner();
     }
 
+    // ---------- Catatan Dashboard Khusus Kasir (kasirNotes/{noteId}) ----------
+    // Owner mengelola penuh. Kasir hanya membaca catatan aktif untuk semua kasir atau UID miliknya.
+    match /kasirNotes/{noteId} {
+      allow read: if isOwner()
+        || (
+          isKasirOrOwner()
+          && resource.data.isActive == true
+          && (
+            resource.data.targetType == 'all'
+            || resource.data.targetUid == request.auth.uid
+          )
+        );
+      allow create, update: if isOwner()
+        && request.resource.data.title is string
+        && request.resource.data.title.size() > 0
+        && request.resource.data.title.size() <= 120
+        && request.resource.data.content is string
+        && request.resource.data.content.size() > 0
+        && request.resource.data.content.size() <= 1000
+        && request.resource.data.priority in ['info', 'important', 'urgent']
+        && request.resource.data.targetType in ['all', 'specific']
+        && request.resource.data.isActive is bool
+        && request.resource.data.createdByUid is string
+        && request.resource.data.updatedByUid is string;
+      allow delete: if isOwner();
+    }
+
+    // ---------- Audit Log Aktivitas (auditLogs/{logId}) ----------
+    // Append-only: staf aktif hanya boleh mencatat log dengan actorUid & actorRole miliknya sendiri.
+    // Hanya Owner yang boleh membaca seluruh audit log; tidak seorang pun boleh mengubah atau menghapus log.
+    match /auditLogs/{logId} {
+      allow read: if isOwner();
+      allow create: if isKasirOrOwner()
+        && request.resource.data.actorUid == request.auth.uid
+        && request.resource.data.actorRole == userRole()
+        && request.resource.data.actorName is string
+        && request.resource.data.actorName.size() <= 120
+        && request.resource.data.action is string
+        && request.resource.data.action.size() > 0
+        && request.resource.data.action.size() <= 80
+        && request.resource.data.targetType is string
+        && request.resource.data.targetType.size() <= 60
+        && request.resource.data.targetId is string
+        && request.resource.data.targetId.size() <= 160
+        && request.resource.data.summary is string
+        && request.resource.data.summary.size() <= 400
+        && request.resource.data.createdAt is string;
+      allow update, delete: if false;
+    }
+
     // ---------- Tolak semua koleksi lain secara default ----------
     match /{document=**} {
       allow read, write: if false;
