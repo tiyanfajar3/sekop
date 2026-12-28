@@ -12,6 +12,7 @@ import {
   limit,
   where,
   writeBatch,
+  runTransaction,
   type Unsubscribe,
 } from 'firebase/firestore';
 import {
@@ -600,6 +601,192 @@ export async function deleteWalletMutationDoc(trxId: string): Promise<void> {
   const path = `${COLLECTIONS.WALLET_MUTATIONS}/${trxId}`;
   try {
     await deleteDoc(doc(db, COLLECTIONS.WALLET_MUTATIONS, trxId));
+  } catch (error) {
+    logAndExtract(error, OperationType.DELETE, path);
+    throw error;
+  }
+}
+
+export interface WalletTransferPayload {
+  fromWalletId: string;
+  toWalletId: string;
+  amount: number;
+  date: string; // YYYY-MM-DD
+  note: string;
+  proofUrl?: string | null;
+}
+
+export interface WalletTransferResult {
+  transferGroupId: string;
+  outMutation: WalletTransaction;
+  inMutation: WalletTransaction;
+  fromWalletName: string;
+  toWalletName: string;
+}
+
+/**
+ * Atomically executes an Owner-only transfer between two wallets using runTransaction:
+ * 1) Verifies both wallets exist and are distinct.
+ * 2) Writes linked transfer_out (source wallet) & transfer_in (target wallet) sharing transferGroupId.
+ * 3) Appends an auditLogs entry with actor identity from users/{uid}.
+ */
+export async function createWalletTransferAtomic(
+  payload: WalletTransferPayload,
+  actor: UserProfile | null | undefined
+): Promise<WalletTransferResult> {
+  const owner = assertActiveOwner(actor, 'melakukan transfer antar dompet');
+  const fromWalletId = payload.fromWalletId.trim();
+  const toWalletId = payload.toWalletId.trim();
+  const cleanAmount = Math.round(Number(payload.amount));
+
+  if (!fromWalletId || !toWalletId) {
+    throw new Error('Pilih dompet asal dan dompet tujuan.');
+  }
+  if (fromWalletId === toWalletId) {
+    throw new Error('Dompet asal dan dompet tujuan tidak boleh sama.');
+  }
+  if (!Number.isFinite(cleanAmount) || cleanAmount <= 0) {
+    throw new Error('Nominal transfer harus lebih dari Rp 0.');
+  }
+  if (!payload.date || !/^\d{4}-\d{2}-\d{2}$/.test(payload.date)) {
+    throw new Error('Tanggal transfer wajib valid (YYYY-MM-DD).');
+  }
+  const cleanProofUrl =
+    payload.proofUrl && typeof payload.proofUrl === 'string' && payload.proofUrl.startsWith('data:image/')
+      ? payload.proofUrl
+      : null;
+
+  const cleanNote = payload.note.trim().slice(0, 300);
+  const nowIso = new Date().toISOString();
+  const rand = Math.random().toString(36).slice(2, 8);
+  const stamp = Date.now();
+  const transferGroupId = `wtrf_${stamp}_${rand}`;
+  const outId = `wtrx_${stamp}_out_${rand}`;
+  const inId = `wtrx_${stamp}_in_${rand}`;
+  const auditId = `log_${stamp}_${rand}`;
+  const ownerName = (owner.name || owner.email || 'Owner').trim().slice(0, 120);
+
+  const path = `${COLLECTIONS.WALLET_MUTATIONS}/${transferGroupId}`;
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const fromRef = doc(db, COLLECTIONS.WALLETS, fromWalletId);
+      const toRef = doc(db, COLLECTIONS.WALLETS, toWalletId);
+
+      const [fromSnap, toSnap] = await Promise.all([tx.get(fromRef), tx.get(toRef)]);
+      if (!fromSnap.exists()) {
+        throw new Error('Dompet asal tidak ditemukan di Firestore.');
+      }
+      if (!toSnap.exists()) {
+        throw new Error('Dompet tujuan tidak ditemukan di Firestore.');
+      }
+
+      const fromWalletName = String(fromSnap.data().name ?? 'Dompet Asal').trim().slice(0, 120);
+      const toWalletName = String(toSnap.data().name ?? 'Dompet Tujuan').trim().slice(0, 120);
+
+      const outMutation: WalletTransaction = {
+        id: outId,
+        walletId: fromWalletId,
+        type: 'transfer_out',
+        amount: cleanAmount,
+        expenseCategory: 'Transfer Keluar',
+        incomeSource: '',
+        date: payload.date,
+        note: cleanNote || `Transfer ke ${toWalletName}`,
+        ...(cleanProofUrl ? { proofUrl: cleanProofUrl } : {}),
+        transferGroupId,
+        counterpartWalletId: toWalletId,
+        counterpartWalletName: toWalletName,
+        createdAt: nowIso,
+        createdByUid: owner.uid,
+        createdByName: ownerName,
+      };
+
+      const inMutation: WalletTransaction = {
+        id: inId,
+        walletId: toWalletId,
+        type: 'transfer_in',
+        amount: cleanAmount,
+        expenseCategory: '',
+        incomeSource: 'Transfer Masuk',
+        date: payload.date,
+        note: cleanNote || `Transfer dari ${fromWalletName}`,
+        ...(cleanProofUrl ? { proofUrl: cleanProofUrl } : {}),
+        transferGroupId,
+        counterpartWalletId: fromWalletId,
+        counterpartWalletName: fromWalletName,
+        createdAt: nowIso,
+        createdByUid: owner.uid,
+        createdByName: ownerName,
+      };
+
+      const auditEntry: AuditLogEntry = {
+        id: auditId,
+        actorUid: owner.uid,
+        actorName: ownerName,
+        actorRole: 'owner',
+        action: 'wallet_transfer.create',
+        targetType: COLLECTIONS.WALLET_MUTATIONS,
+        targetId: transferGroupId,
+        summary: `Transfer dari ${fromWalletName} ke ${toWalletName} · Rp ${cleanAmount.toLocaleString('id-ID')}${cleanNote ? ` (${cleanNote})` : ''}`.slice(0, 400),
+        createdAt: nowIso,
+      };
+
+      tx.set(doc(db, COLLECTIONS.WALLET_MUTATIONS, outId), outMutation);
+      tx.set(doc(db, COLLECTIONS.WALLET_MUTATIONS, inId), inMutation);
+      tx.set(doc(db, COLLECTIONS.AUDIT_LOGS, auditId), auditEntry);
+
+      return {
+        transferGroupId,
+        outMutation,
+        inMutation,
+        fromWalletName,
+        toWalletName,
+      };
+    });
+  } catch (error) {
+    logAndExtract(error, OperationType.WRITE, path);
+    const code =
+      error && typeof error === 'object' && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : '';
+    if (code === 'permission-denied') {
+      throw new Error(
+        'Izin transfer dompet ditolak oleh Firestore Rules. Buka menu Pengaturan Owner, klik "Salin Firestore Rules", lalu tempel dan Publish di Firebase Console (sekop-f4079 → Firestore Database → Rules).'
+      );
+    }
+    throw error;
+  }
+}
+
+/**
+ * Deletes both paired transfer_out & transfer_in mutations sharing a transferGroupId atomically.
+ */
+export async function deleteWalletTransferPairDoc(
+  transferGroupId: string,
+  fallbackDocId: string
+): Promise<string[]> {
+  const path = `${COLLECTIONS.WALLET_MUTATIONS}/${transferGroupId}`;
+  try {
+    const q = query(
+      collection(db, COLLECTIONS.WALLET_MUTATIONS),
+      where('transferGroupId', '==', transferGroupId)
+    );
+    const snap = await getDocs(q);
+    const batch = writeBatch(db);
+    const deletedIds: string[] = [];
+
+    if (snap.empty) {
+      batch.delete(doc(db, COLLECTIONS.WALLET_MUTATIONS, fallbackDocId));
+      deletedIds.push(fallbackDocId);
+    } else {
+      snap.forEach((docSnap) => {
+        batch.delete(docSnap.ref);
+        deletedIds.push(docSnap.id);
+      });
+    }
+    await batch.commit();
+    return deletedIds;
   } catch (error) {
     logAndExtract(error, OperationType.DELETE, path);
     throw error;

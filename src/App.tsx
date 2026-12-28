@@ -87,6 +87,7 @@ import {
   createTransactionDoc,
   createWalletMutationDoc,
   createWalletNoteDoc,
+  createWalletTransferAtomic,
   deleteAttendanceDoc,
   deleteAttendanceSubmissionDoc,
   deleteCategoryWithMenuMigration,
@@ -96,6 +97,7 @@ import {
   deleteTransactionDoc,
   deleteWalletMutationDoc,
   deleteWalletNoteDoc,
+  deleteWalletTransferPairDoc,
   deleteWalletWithMutations,
   fetchUserProfile,
   KasirNotePayload,
@@ -145,6 +147,7 @@ import {
   upsertWalletDoc,
   verifyOwnerPasswordForUnlock,
   WalletNotePayload,
+  WalletTransferPayload,
 } from './lib/firestoreService';
 import {
   DEFAULT_EMPLOYEE_WAGES,
@@ -1279,6 +1282,33 @@ export default function App() {
   const handleDeleteWalletTransaction = (trxId: string) => {
     if (!ensureOwnerWritable()) return;
     const target = walletTransactions.find((t) => t.id === trxId);
+    const isTransfer =
+      target && (target.type === 'transfer_in' || target.type === 'transfer_out');
+
+    if (isTransfer && target.transferGroupId) {
+      const groupId = target.transferGroupId;
+      void deleteWalletTransferPairDoc(groupId, trxId)
+        .then((deletedIds) => {
+          setWalletTransactions((prev) => {
+            const removed = new Set(deletedIds);
+            const next = prev.filter(
+              (t) => !removed.has(t.id) && t.transferGroupId !== groupId
+            );
+            saveWalletTransactions(next);
+            return next;
+          });
+          void logAuditEvent(userProfile, {
+            action: 'wallet_transfer.delete',
+            targetType: 'walletMutations',
+            targetId: groupId,
+            summary: `Hapus transfer antar dompet Rp ${Math.round(target.amount).toLocaleString('id-ID')}${target.counterpartWalletName ? ` (${target.counterpartWalletName})` : ''}`,
+          });
+          showToast('Pasangan transfer dihapus & saldo diperbarui');
+        })
+        .catch((error) => showToast(formatFirebaseErrorMessage(error)));
+      return;
+    }
+
     void deleteWalletMutationDoc(trxId)
       .then(() => {
         void logAuditEvent(userProfile, {
@@ -1290,6 +1320,29 @@ export default function App() {
         showToast('Mutasi dihapus & saldo diperbarui');
       })
       .catch((error) => showToast(formatFirebaseErrorMessage(error)));
+  };
+
+  const handleTransferBetweenWallets = async (
+    payload: WalletTransferPayload
+  ): Promise<void> => {
+    if (!ensureOwnerWritable()) {
+      throw new Error('Transfer antar dompet hanya dapat dilakukan oleh akun Owner.');
+    }
+    const result = await createWalletTransferAtomic(payload, userProfile);
+    setWalletTransactions((prev) => {
+      const next = [
+        result.inMutation,
+        result.outMutation,
+        ...prev.filter(
+          (t) => t.id !== result.inMutation.id && t.id !== result.outMutation.id
+        ),
+      ];
+      saveWalletTransactions(next);
+      return next;
+    });
+    showToast(
+      `Transfer Rp ${Math.round(payload.amount).toLocaleString('id-ID')} dari ${result.fromWalletName} ke ${result.toWalletName} berhasil`
+    );
   };
 
   const handleAddExpenseCategory = (category: string) => {
@@ -2310,6 +2363,7 @@ export default function App() {
             onAddWalletTransaction={handleAddWalletTransaction}
             onUpdateWalletTransaction={handleUpdateWalletTransaction}
             onDeleteWalletTransaction={handleDeleteWalletTransaction}
+            onTransferBetweenWallets={handleTransferBetweenWallets}
             onAddExpenseCategory={handleAddExpenseCategory}
             onCreateWalletNote={handleCreateWalletNote}
             onUpdateWalletNote={handleUpdateWalletNote}

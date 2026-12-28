@@ -186,9 +186,33 @@ service cloud.firestore {
     match /walletMutations/{mutationId} {
       allow read, delete: if isOwner();
       allow create, update: if isOwner()
-        && request.resource.data.type in ['income', 'expense']
+        && request.resource.data.type in ['income', 'expense', 'transfer_in', 'transfer_out']
         && request.resource.data.amount is number
         && request.resource.data.amount > 0
+        && (
+          !('transferGroupId' in request.resource.data)
+          || request.resource.data.transferGroupId == null
+          || (
+            request.resource.data.transferGroupId is string
+            && request.resource.data.transferGroupId.size() <= 120
+          )
+        )
+        && (
+          !('counterpartWalletId' in request.resource.data)
+          || request.resource.data.counterpartWalletId == null
+          || (
+            request.resource.data.counterpartWalletId is string
+            && request.resource.data.counterpartWalletId.size() <= 120
+          )
+        )
+        && (
+          !('counterpartWalletName' in request.resource.data)
+          || request.resource.data.counterpartWalletName == null
+          || (
+            request.resource.data.counterpartWalletName is string
+            && request.resource.data.counterpartWalletName.size() <= 120
+          )
+        )
         && (
           !('proofUrl' in request.resource.data)
           || request.resource.data.proofUrl == null

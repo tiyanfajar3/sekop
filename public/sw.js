@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sekop-pos-v1';
+const CACHE_NAME = 'sekop-pos-v2';
 
 const APP_SHELL_ASSETS = [
   '/',
@@ -22,7 +22,16 @@ const BYPASS_HOST_PATTERNS = [
 ];
 
 function shouldBypassRequest(url) {
-  if (url.pathname.startsWith('/api/')) return true;
+  if (
+    url.pathname.startsWith('/api/') ||
+    url.pathname.startsWith('/src/') ||
+    url.pathname.startsWith('/@') ||
+    url.pathname.startsWith('/node_modules/') ||
+    url.searchParams.has('t') ||
+    url.searchParams.has('import')
+  ) {
+    return true;
+  }
   return BYPASS_HOST_PATTERNS.some((pattern) => url.hostname.includes(pattern));
 }
 

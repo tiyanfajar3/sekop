@@ -80,6 +80,8 @@ const ACTION_LABELS: Record<AuditAction, { label: string; group: string; badge: 
   'wallet_mutation.create': { label: 'Catat Mutasi', group: 'Dompet & Mutasi', badge: 'bg-[#ECFDF5] text-[#047857]' },
   'wallet_mutation.update': { label: 'Edit Mutasi', group: 'Dompet & Mutasi', badge: 'bg-[#FFFBEB] text-[#B45309]' },
   'wallet_mutation.delete': { label: 'Hapus Mutasi', group: 'Dompet & Mutasi', badge: 'bg-[#FEF2F2] text-[#B91C1C]' },
+  'wallet_transfer.create': { label: 'Transfer Antar Dompet', group: 'Dompet & Mutasi', badge: 'bg-[#EFF6FF] text-[#1D4ED8]' },
+  'wallet_transfer.delete': { label: 'Hapus Transfer Dompet', group: 'Dompet & Mutasi', badge: 'bg-[#FEF2F2] text-[#B91C1C]' },
   'wallet_note.create': { label: 'Buat Catatan Dompet', group: 'Dompet & Mutasi', badge: 'bg-[#F0FDFA] text-[#0F766E]' },
   'wallet_note.update': { label: 'Edit Catatan Dompet', group: 'Dompet & Mutasi', badge: 'bg-[#EFF6FF] text-[#1D4ED8]' },
   'wallet_note.delete': { label: 'Hapus Catatan Dompet', group: 'Dompet & Mutasi', badge: 'bg-[#FEF2F2] text-[#B91C1C]' },

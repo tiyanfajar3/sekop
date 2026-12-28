@@ -13,6 +13,7 @@ import {
 } from 'recharts';
 import {
   ArrowDownLeft,
+  ArrowLeftRight,
   ArrowRight,
   ArrowUpRight,
   BarChart3,
@@ -292,7 +293,7 @@ export function OwnerDashboardView({
     const expenseByWallet = new Map<string, number>();
 
     for (const mut of walletTransactions) {
-      if (mut.type === 'income') {
+      if (mut.type === 'income' || mut.type === 'transfer_in') {
         incomeByWallet.set(mut.walletId, (incomeByWallet.get(mut.walletId) ?? 0) + (mut.amount || 0));
       } else {
         expenseByWallet.set(mut.walletId, (expenseByWallet.get(mut.walletId) ?? 0) + (mut.amount || 0));
@@ -1047,19 +1048,33 @@ export function OwnerDashboardView({
             ) : (
               <div className="mt-2 divide-y divide-[#F3F4F6]">
                 {recentMutations.map((mut) => {
-                  const isIncome = mut.type === 'income';
+                  const isTransfer =
+                    mut.type === 'transfer_in' || mut.type === 'transfer_out';
+                  const isInflow =
+                    mut.type === 'income' || mut.type === 'transfer_in';
                   const walletName = walletNameMap.get(mut.walletId)?.name || 'Dompet';
+                  const counterpartName =
+                    mut.counterpartWalletName ||
+                    (mut.counterpartWalletId
+                      ? walletNameMap.get(mut.counterpartWalletId)?.name || 'Dompet Lain'
+                      : 'Dompet Lain');
                   return (
                     <div key={mut.id} className="flex items-center justify-between gap-3 py-2.5">
                       <div className="flex min-w-0 items-center gap-2.5">
                         <span
                           className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
-                            isIncome
-                              ? 'bg-[#ECFDF5] text-[#059669]'
-                              : 'bg-[#FEF2F2] text-[#DC2626]'
+                            mut.type === 'transfer_in'
+                              ? 'bg-[#EFF6FF] text-[#1D4ED8]'
+                              : mut.type === 'transfer_out'
+                                ? 'bg-[#FFFBEB] text-[#B45309]'
+                                : isInflow
+                                  ? 'bg-[#ECFDF5] text-[#059669]'
+                                  : 'bg-[#FEF2F2] text-[#DC2626]'
                           }`}
                         >
-                          {isIncome ? (
+                          {isTransfer ? (
+                            <ArrowLeftRight className="h-4 w-4" />
+                          ) : isInflow ? (
                             <ArrowDownLeft className="h-4 w-4" />
                           ) : (
                             <ArrowUpRight className="h-4 w-4" />
@@ -1067,9 +1082,13 @@ export function OwnerDashboardView({
                         </span>
                         <div className="min-w-0">
                           <p className="truncate text-xs font-semibold text-[#111827]">
-                            {isIncome
-                              ? mut.incomeSource || 'Pemasukan'
-                              : mut.expenseCategory || 'Pengeluaran'}
+                            {mut.type === 'transfer_in'
+                              ? `Transfer dari ${counterpartName}`
+                              : mut.type === 'transfer_out'
+                                ? `Transfer ke ${counterpartName}`
+                                : mut.type === 'income'
+                                  ? mut.incomeSource || 'Pemasukan'
+                                  : mut.expenseCategory || 'Pengeluaran'}
                           </p>
                           <p className="truncate text-[11px] text-[#6B7280]">
                             {walletName} · {formatDateOnly(mut.date || mut.createdAt)}
@@ -1079,10 +1098,10 @@ export function OwnerDashboardView({
                       </div>
                       <span
                         className={`shrink-0 text-xs font-bold tabular-nums ${
-                          isIncome ? 'text-[#059669]' : 'text-[#DC2626]'
+                          isInflow ? 'text-[#059669]' : 'text-[#DC2626]'
                         }`}
                       >
-                        {isIncome ? '+' : '-'}
+                        {isInflow ? '+' : '-'}
                         {formatRupiahCompact(mut.amount)}
                       </span>
                     </div>

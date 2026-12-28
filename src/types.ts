@@ -30,7 +30,11 @@ export interface WalletItem {
   createdAt: string;
 }
 
-export type WalletTransactionType = 'income' | 'expense';
+export type WalletTransactionType =
+  | 'income'
+  | 'expense'
+  | 'transfer_in'
+  | 'transfer_out';
 
 export interface WalletTransaction {
   id: string;
@@ -42,7 +46,12 @@ export interface WalletTransaction {
   date: string; // YYYY-MM-DD
   note: string;
   proofUrl?: string | null;
+  transferGroupId?: string | null;
+  counterpartWalletId?: string | null;
+  counterpartWalletName?: string | null;
   createdAt: string;
+  createdByUid?: string;
+  createdByName?: string;
 }
 
 export interface CategoryItem {
@@ -301,6 +310,8 @@ export type AuditAction =
   | 'wallet_mutation.create'
   | 'wallet_mutation.update'
   | 'wallet_mutation.delete'
+  | 'wallet_transfer.create'
+  | 'wallet_transfer.delete'
   | 'wallet_note.create'
   | 'wallet_note.update'
   | 'wallet_note.delete'
