@@ -166,6 +166,7 @@ import { KasirSettingsView } from './components/KasirSettingsView';
 import { OwnerLockScreen } from './components/OwnerLockScreen';
 import { ReceiptModal } from './components/ReceiptModal';
 import { QrisSettingsModal } from './components/QrisSettingsModal';
+import { ProfilePhotoLightbox } from './components/ProfilePhotoLightbox';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { useOwnerIdleLock } from './hooks/useOwnerIdleLock';
 import firestoreRulesText from '../firestore.rules?raw';
@@ -234,8 +235,17 @@ export default function App() {
   } | null>(null);
 
   const [qrisModalOpen, setQrisModalOpen] = useState(false);
+  const [headerAvatarLightboxOpen, setHeaderAvatarLightboxOpen] = useState(false);
+  const [headerAvatarBroken, setHeaderAvatarBroken] = useState(false);
   const [seeding, setSeeding] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    setHeaderAvatarBroken(false);
+    if (!userProfile?.photoUrl) {
+      setHeaderAvatarLightboxOpen(false);
+    }
+  }, [userProfile?.photoUrl]);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -2089,12 +2099,21 @@ export default function App() {
                 className="flex items-center gap-2"
                 title={`${userProfile.name} (${userProfile.role})`}
               >
-                {userProfile.photoUrl && (
-                  <img
-                    src={userProfile.photoUrl}
-                    alt={userProfile.name}
-                    className="h-7 w-7 shrink-0 rounded-full border border-[#E5E7EB] object-cover"
-                  />
+                {userProfile.photoUrl && !headerAvatarBroken && (
+                  <button
+                    type="button"
+                    onClick={() => setHeaderAvatarLightboxOpen(true)}
+                    className="h-7 w-7 shrink-0 cursor-pointer overflow-hidden rounded-full border border-[#E5E7EB] transition-all hover:ring-2 hover:ring-[#0F766E]/40 focus:ring-2 focus:ring-[#0F766E]/50 focus:outline-none"
+                    aria-label="Lihat foto profil"
+                    title="Lihat Foto"
+                  >
+                    <img
+                      src={userProfile.photoUrl}
+                      alt={userProfile.name}
+                      onError={() => setHeaderAvatarBroken(true)}
+                      className="h-full w-full object-cover"
+                    />
+                  </button>
                 )}
                 <span className="hidden max-w-[140px] truncate text-xs font-semibold text-[#374151] lg:inline">
                   {userProfile.name}
@@ -2506,6 +2525,20 @@ export default function App() {
         qrisImage={qrisImage}
         onSaveQris={handleSaveQris}
         onClose={() => setQrisModalOpen(false)}
+      />
+
+      {/* Profile Photo Lightbox (Header Avatar) */}
+      <ProfilePhotoLightbox
+        open={
+          headerAvatarLightboxOpen &&
+          Boolean(userProfile?.photoUrl && !headerAvatarBroken) &&
+          !lockedOwnerActive
+        }
+        photoUrl={userProfile?.photoUrl}
+        name={userProfile?.name ?? 'Profil Pengguna'}
+        statusLabel="Foto Tersimpan"
+        statusVariant="saved"
+        onClose={() => setHeaderAvatarLightboxOpen(false)}
       />
 
       {/* Lightweight Toast Notification */}

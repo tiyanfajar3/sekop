@@ -13,6 +13,7 @@ import {
   Save,
   Trash2,
   User,
+  ZoomIn,
 } from 'lucide-react';
 import { SocialLinkItem, SocialPlatform, UserProfile } from '../types';
 import {
@@ -21,6 +22,7 @@ import {
   formatKilobytes,
 } from '../utils/image';
 import { SelfProfileUpdatePayload } from '../lib/firestoreService';
+import { ProfilePhotoLightbox } from './ProfilePhotoLightbox';
 
 interface KasirSettingsViewProps {
   userProfile: UserProfile | null;
@@ -112,6 +114,7 @@ export function KasirSettingsView({
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileSuccess, setProfileSuccess] = useState<string | null>(null);
   const [profileError, setProfileError] = useState<string | null>(null);
+  const [lightboxMode, setLightboxMode] = useState<'header' | 'preview' | null>(null);
 
   const hasUnsavedPhotoChange = photoUrl !== savedPhotoUrl;
 
@@ -278,12 +281,23 @@ export function KasirSettingsView({
       <section className="flex flex-col gap-4 rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-xs sm:flex-row sm:items-center sm:justify-between sm:p-6">
         <div className="flex items-center gap-4">
           {savedPhotoUrl && !headerAvatarBroken ? (
-            <img
-              src={savedPhotoUrl}
-              alt={userProfile.name}
-              onError={() => setHeaderAvatarBroken(true)}
-              className="h-14 w-14 shrink-0 rounded-full border border-[#E5E7EB] object-cover"
-            />
+            <button
+              type="button"
+              onClick={() => setLightboxMode('header')}
+              className="group relative h-14 w-14 shrink-0 cursor-pointer overflow-hidden rounded-full border border-[#E5E7EB] transition-all hover:ring-4 hover:ring-[#0F766E]/20 focus:ring-4 focus:ring-[#0F766E]/30 focus:outline-none"
+              aria-label="Lihat foto profil"
+              title="Lihat Foto"
+            >
+              <img
+                src={savedPhotoUrl}
+                alt={userProfile.name}
+                onError={() => setHeaderAvatarBroken(true)}
+                className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+              />
+              <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+                <ZoomIn className="h-4 w-4 text-white" />
+              </span>
+            </button>
           ) : (
             <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full border border-[#CCFBF1] bg-[#F0FDFA] font-display text-lg font-bold text-[#0F766E]">
               {getInitials(userProfile.name)}
@@ -320,25 +334,47 @@ export function KasirSettingsView({
 
           {/* Avatar Upload */}
           <div className="mt-5 flex flex-col gap-4 rounded-xl border border-[#F3F4F6] bg-[#F9FAFB] p-4 sm:flex-row sm:items-center">
-            <div className="relative flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-white bg-[#F0FDFA] shadow-xs">
-              {photoUrl && !previewAvatarBroken ? (
+            {photoUrl && !previewAvatarBroken ? (
+              <button
+                type="button"
+                disabled={compressingPhoto}
+                onClick={() => setLightboxMode('preview')}
+                className="group relative flex h-20 w-20 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-full border-2 border-white bg-[#F0FDFA] shadow-xs transition-all hover:ring-4 hover:ring-[#0F766E]/25 focus:ring-4 focus:ring-[#0F766E]/35 focus:outline-none disabled:cursor-wait"
+                aria-label={hasUnsavedPhotoChange ? 'Lihat preview draft foto profil' : 'Lihat foto profil'}
+                title="Lihat Foto"
+              >
                 <img
                   src={photoUrl}
                   alt="Preview foto profil"
                   onError={() => setPreviewAvatarBroken(true)}
-                  className="h-full w-full object-cover"
+                  className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
                 />
-              ) : (
+                {!compressingPhoto && (
+                  <span className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-0.5 bg-black/50 text-white opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+                    <ZoomIn className="h-4 w-4" />
+                    <span className="text-[9px] font-bold tracking-wide uppercase">
+                      Lihat Foto
+                    </span>
+                  </span>
+                )}
+                {compressingPhoto && (
+                  <div className="absolute inset-0 flex items-center justify-center bg-white/80">
+                    <Loader2 className="h-5 w-5 animate-spin text-[#0F766E]" />
+                  </div>
+                )}
+              </button>
+            ) : (
+              <div className="relative flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-white bg-[#F0FDFA] shadow-xs">
                 <span className="font-display text-2xl font-bold text-[#0F766E]">
                   {getInitials(name || userProfile.name)}
                 </span>
-              )}
-              {compressingPhoto && (
-                <div className="absolute inset-0 flex items-center justify-center bg-white/80">
-                  <Loader2 className="h-5 w-5 animate-spin text-[#0F766E]" />
-                </div>
-              )}
-            </div>
+                {compressingPhoto && (
+                  <div className="absolute inset-0 flex items-center justify-center bg-white/80">
+                    <Loader2 className="h-5 w-5 animate-spin text-[#0F766E]" />
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="flex-1 space-y-2">
               <div className="flex flex-wrap items-center gap-2">
@@ -698,6 +734,24 @@ export function KasirSettingsView({
           </button>
         </div>
       </form>
+
+      <ProfilePhotoLightbox
+        open={
+          (lightboxMode === 'header' && Boolean(savedPhotoUrl && !headerAvatarBroken)) ||
+          (lightboxMode === 'preview' && Boolean(photoUrl && !previewAvatarBroken))
+        }
+        photoUrl={lightboxMode === 'header' ? savedPhotoUrl : photoUrl}
+        name={lightboxMode === 'header' ? userProfile.name : name.trim() || userProfile.name}
+        statusLabel={
+          lightboxMode === 'preview' && hasUnsavedPhotoChange
+            ? 'Draft Baru'
+            : 'Foto Tersimpan'
+        }
+        statusVariant={
+          lightboxMode === 'preview' && hasUnsavedPhotoChange ? 'draft' : 'saved'
+        }
+        onClose={() => setLightboxMode(null)}
+      />
     </div>
   );
 }

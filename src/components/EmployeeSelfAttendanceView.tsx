@@ -12,6 +12,7 @@ import {
   VideoOff,
   Wallet,
   Calendar,
+  ZoomIn,
 } from 'lucide-react';
 import {
   AttendanceSettings,
@@ -39,6 +40,7 @@ import {
   formatKilobytes,
 } from '../utils/image';
 import { MotivationBanner } from './MotivationBanner';
+import { ProfilePhotoLightbox } from './ProfilePhotoLightbox';
 
 interface EmployeeSelfAttendanceViewProps {
   userProfile: UserProfile;
@@ -92,6 +94,15 @@ export function EmployeeSelfAttendanceView({
   const [liveCameraOpen, setLiveCameraOpen] = useState(false);
   const [supportsLiveCamera, setSupportsLiveCamera] = useState(false);
   const [isResubmitting, setIsResubmitting] = useState(false);
+  const [profileLightboxOpen, setProfileLightboxOpen] = useState(false);
+  const [profileAvatarBroken, setProfileAvatarBroken] = useState(false);
+
+  useEffect(() => {
+    setProfileAvatarBroken(false);
+    if (!userProfile.photoUrl) {
+      setProfileLightboxOpen(false);
+    }
+  }, [userProfile.photoUrl]);
 
   // Personal wage recap filter state (NO employee selector — strictly locked to current kasir)
   const [dateFilterMode, setDateFilterMode] = useState<DateFilterMode>('month');
@@ -447,12 +458,24 @@ export function EmployeeSelfAttendanceView({
     <div className="mx-auto w-full max-w-3xl flex-1 px-4 py-6 pb-28 sm:px-6 lg:pb-10">
       <div className="flex flex-col gap-3">
         <div className="flex items-center gap-3.5">
-          {userProfile.photoUrl && (
-            <img
-              src={userProfile.photoUrl}
-              alt={displayName}
-              className="h-12 w-12 shrink-0 rounded-full border border-[#E5E7EB] object-cover shadow-xs"
-            />
+          {userProfile.photoUrl && !profileAvatarBroken && (
+            <button
+              type="button"
+              onClick={() => setProfileLightboxOpen(true)}
+              className="group relative h-12 w-12 shrink-0 cursor-pointer overflow-hidden rounded-full border border-[#E5E7EB] shadow-xs transition-all hover:ring-4 hover:ring-[#0F766E]/20 focus:ring-4 focus:ring-[#0F766E]/30 focus:outline-none"
+              aria-label="Lihat foto profil"
+              title="Lihat Foto"
+            >
+              <img
+                src={userProfile.photoUrl}
+                alt={displayName}
+                onError={() => setProfileAvatarBroken(true)}
+                className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+              />
+              <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+                <ZoomIn className="h-4 w-4 text-white" />
+              </span>
+            </button>
           )}
           <div className="min-w-0">
             <h1 className="font-display text-2xl font-bold tracking-tight text-[#111827] sm:text-3xl">
@@ -1060,6 +1083,15 @@ export function EmployeeSelfAttendanceView({
           </div>
         )}
       </section>
+
+      <ProfilePhotoLightbox
+        open={profileLightboxOpen && Boolean(userProfile.photoUrl && !profileAvatarBroken)}
+        photoUrl={userProfile.photoUrl}
+        name={displayName}
+        statusLabel="Foto Tersimpan"
+        statusVariant="saved"
+        onClose={() => setProfileLightboxOpen(false)}
+      />
     </div>
   );
 }
