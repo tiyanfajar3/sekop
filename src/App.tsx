@@ -114,6 +114,7 @@ import { ReportView } from './components/ReportView';
 import { EmployeeView } from './components/EmployeeView';
 import { ReceiptModal } from './components/ReceiptModal';
 import { QrisSettingsModal } from './components/QrisSettingsModal';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import firestoreRulesText from '../firestore.rules?raw';
 
 export default function App() {
@@ -1106,8 +1107,10 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: Connection status indicator + Logout button */}
+          {/* Zone 3: Install button + Connection status indicator + Logout button */}
           <div className="flex shrink-0 items-center gap-2">
+            <PWAInstallButton />
+
             <span
               className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-semibold whitespace-nowrap ${statusMeta.cls}`}
               title={lastSyncError || `Role aktif: ${userProfile?.role ?? '-'}`}
