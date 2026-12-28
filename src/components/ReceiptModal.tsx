@@ -11,7 +11,7 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { ThermalPaperSize, Transaction } from '../types';
-import { formatDateTime, formatRupiah } from '../utils/format';
+import { formatDateTime, formatPaymentMethodLong, formatRupiah } from '../utils/format';
 import { formatReceiptText } from '../utils/receiptText';
 import { SekopLogo } from './SekopLogo';
 
@@ -148,7 +148,7 @@ function ReceiptPaper({
             Metode
           </span>
           <span className="font-bold">
-            {transaction.paymentMethod === 'qris' ? 'QRIS' : 'Cash (Tunai)'}
+            {formatPaymentMethodLong(transaction.paymentMethod)}
           </span>
         </div>
         <div className="flex justify-between gap-2">
@@ -211,6 +211,11 @@ function ReceiptPaper({
         {transaction.paymentMethod === 'qris' ? (
           <div className={`flex justify-between gap-2 font-bold ${isPrintArea ? 'text-black' : 'text-[#0F766E]'}`}>
             <span>QRIS</span>
+            <span>Lunas</span>
+          </div>
+        ) : transaction.paymentMethod === 'transfer' ? (
+          <div className={`flex justify-between gap-2 font-bold ${isPrintArea ? 'text-black' : 'text-[#1D4ED8]'}`}>
+            <span>Transfer</span>
             <span>Lunas</span>
           </div>
         ) : (

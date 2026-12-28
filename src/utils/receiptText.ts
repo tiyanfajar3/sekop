@@ -1,12 +1,11 @@
 import { Transaction } from '../types';
-import { formatDateTime, formatRupiah } from './format';
+import { formatDateTime, formatPaymentMethodLong, formatRupiah } from './format';
 
 const DIVIDER = '------------------------';
 
 export function formatReceiptText(transaction: Transaction): string {
   const totalItems = transaction.items.reduce((acc, item) => acc + item.qty, 0);
-  const methodLabel =
-    transaction.paymentMethod === 'qris' ? 'QRIS' : 'Cash (Tunai)';
+  const methodLabel = formatPaymentMethodLong(transaction.paymentMethod);
   const customerName = transaction.customerName?.trim() || 'Umum';
   const note = transaction.note?.trim();
   const timeText = `${formatDateTime(transaction.createdAt)}${
@@ -42,6 +41,8 @@ export function formatReceiptText(transaction: Transaction): string {
 
   if (transaction.paymentMethod === 'qris') {
     lines.push('QRIS: Lunas');
+  } else if (transaction.paymentMethod === 'transfer') {
+    lines.push('Transfer: Lunas');
   } else {
     lines.push(`Bayar (Cash): ${formatRupiah(transaction.paid)}`);
     lines.push(`Kembalian: ${formatRupiah(transaction.change)}`);

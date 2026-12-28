@@ -22,6 +22,8 @@ import {
 } from 'lucide-react';
 import {
   AppTab,
+  AttendanceSettings,
+  AttendanceSubmission,
   CartItem,
   CategoryItem,
   ConnectionStatus,
@@ -36,6 +38,7 @@ import {
   WalletTransaction,
 } from './types';
 import {
+  loadAttendanceSettings,
   loadCategories,
   loadEmployeeAttendance,
   loadEmployees,
@@ -47,6 +50,7 @@ import {
   loadTransactions,
   loadWallets,
   loadWalletTransactions,
+  saveAttendanceSettings,
   saveCategories,
   saveEmployeeAttendance,
   saveEmployees,
@@ -66,9 +70,13 @@ import {
   testFirestoreConnection,
 } from './lib/firebase';
 import {
+  approveAttendanceSubmissionBatch,
+  CashierRegistrationPayload,
+  createAttendanceSubmissionDoc,
   createTransactionDoc,
   createWalletMutationDoc,
   deleteAttendanceDoc,
+  deleteAttendanceSubmissionDoc,
   deleteCategoryWithMenuMigration,
   deleteEmployeeWithAttendance,
   deleteMenuDoc,
@@ -76,26 +84,34 @@ import {
   deleteWalletMutationDoc,
   deleteWalletWithMutations,
   fetchUserProfile,
+  registerCashierProfileAndEmployeeBatch,
+  rejectAttendanceSubmissionDoc,
   renameCategoryWithMenuSync,
   renameEmployeeWithAttendanceSync,
   reorderCategoriesBatch,
+  saveAttendanceSettingsDoc,
   saveSettingsDoc,
   seedSekopCatalogToFirestore,
   subscribeAppSettings,
+  subscribeAttendanceSettings,
+  subscribeAttendanceSubmissions,
+  subscribeCashierUsers,
   subscribeCategories,
   subscribeEmployeeAttendance,
   subscribeEmployees,
   subscribeMenus,
+  subscribeMyEmployeeAttendance,
+  subscribeMyEmployeeDoc,
   subscribeTransactions,
   subscribeUserProfile,
   subscribeWalletMutations,
   subscribeWallets,
+  updateCashierProfileAndWageBatch,
   updateMenuAvailabilityDoc,
   updateTransactionDoc,
   updateWalletMutationDoc,
   upsertAttendanceDoc,
   upsertCategoryDoc,
-  upsertEmployeeDoc,
   upsertMenuDoc,
   upsertWalletDoc,
 } from './lib/firestoreService';
@@ -149,12 +165,19 @@ export default function App() {
     loadExpenseCategories()
   );
   const [employees, setEmployees] = useState<EmployeeItem[]>(() => loadEmployees());
+  const [cashierUsers, setCashierUsers] = useState<UserProfile[]>([]);
   const [employeeAttendance, setEmployeeAttendance] = useState<EmployeeAttendance[]>(() =>
     loadEmployeeAttendance()
   );
+  const [myAttendanceRecords, setMyAttendanceRecords] = useState<EmployeeAttendance[]>([]);
   const [employeeWages, setEmployeeWages] = useState<EmployeeWageSettings>(() =>
     loadEmployeeWages()
   );
+  const [attendanceSettings, setAttendanceSettings] = useState<AttendanceSettings>(() =>
+    loadAttendanceSettings()
+  );
+  const [attendanceSubmissions, setAttendanceSubmissions] = useState<AttendanceSubmission[]>([]);
+  const [myEmployeeDoc, setMyEmployeeDoc] = useState<EmployeeItem | null>(null);
   const [qrisImage, setQrisImage] = useState<string | null>(() => loadQrisImage());
   const [paperSize, setPaperSize] = useState<ThermalPaperSize>(() => loadPaperSize());
 
@@ -258,7 +281,9 @@ export default function App() {
           if (!result.profile.isActive) {
             setActiveTab('kasir');
           } else if (result.profile.role !== 'owner') {
-            setActiveTab((curr) => (curr === 'kasir' || curr === 'pesanan' ? curr : 'kasir'));
+            setActiveTab((curr) =>
+              curr === 'kasir' || curr === 'pesanan' || curr === 'karyawan' ? curr : 'kasir'
+            );
           }
         }
         if (!fromCache && navigator.onLine) {
@@ -396,13 +421,61 @@ export default function App() {
       (error) => recordSyncError('settings/app', error)
     );
 
+    const unsubAttendanceSettings = subscribeAttendanceSettings(
+      (settings, fromCache) => {
+        if (settings) {
+          setAttendanceSettings(settings);
+          saveAttendanceSettings(settings);
+        }
+        clearSyncError('settings/attendance', fromCache);
+      },
+      (error) => recordSyncError('settings/attendance', error)
+    );
+
+    const unsubSubmissions = userProfile
+      ? subscribeAttendanceSubmissions(userProfile, {
+          onData: (items, fromCache) => {
+            setAttendanceSubmissions(items);
+            clearSyncError('attendanceSubmissions', fromCache);
+          },
+          onError: (error) => recordSyncError('attendanceSubmissions', error),
+        })
+      : () => {};
+
+    const unsubMyEmployee =
+      userProfile && userProfile.role !== 'owner'
+        ? subscribeMyEmployeeDoc(
+            userProfile.uid,
+            (emp, fromCache) => {
+              setMyEmployeeDoc(emp);
+              clearSyncError('employees', fromCache);
+            },
+            (error) => recordSyncError('employees', error)
+          )
+        : () => {};
+
+    const unsubMyAttendance =
+      userProfile && userProfile.role !== 'owner'
+        ? subscribeMyEmployeeAttendance(userProfile.uid, {
+            onData: (items, fromCache) => {
+              setMyAttendanceRecords(items);
+              clearSyncError('employeeAttendance', fromCache);
+            },
+            onError: (error) => recordSyncError('employeeAttendance', error),
+          })
+        : () => {};
+
     return () => {
       unsubCategories();
       unsubMenus();
       unsubTransactions();
       unsubSettings();
+      unsubAttendanceSettings();
+      unsubSubmissions();
+      unsubMyEmployee();
+      unsubMyAttendance();
     };
-  }, [uid, isStaffActive]);
+  }, [uid, isStaffActive, userProfile?.role]);
 
   // Real-time Firestore listeners for Owner-only collections (wallets, mutations, employees, attendance)
   useEffect(() => {
@@ -476,11 +549,20 @@ export default function App() {
       onError: (error) => recordSyncError('employeeAttendance', error),
     });
 
+    const unsubCashierUsers = subscribeCashierUsers({
+      onData: (items, fromCache) => {
+        setCashierUsers(items);
+        clearSyncError('users', fromCache);
+      },
+      onError: (error) => recordSyncError('users', error),
+    });
+
     return () => {
       unsubWallets();
       unsubMutations();
       unsubEmployees();
       unsubAttendance();
+      unsubCashierUsers();
     };
   }, [uid, isOwnerRole]);
 
@@ -503,6 +585,10 @@ export default function App() {
     setCart([]);
     setMobileCartOpen(false);
     setQrisModalOpen(false);
+    setAttendanceSubmissions([]);
+    setMyEmployeeDoc(null);
+    setMyAttendanceRecords([]);
+    setCashierUsers([]);
     setSyncErrors({});
   };
 
@@ -607,16 +693,27 @@ export default function App() {
     setResetSignal((n) => n + 1);
   };
 
-  const handleUpdateTransaction = (updated: Transaction) => {
-    if (!ensureOwnerWritable()) return;
+  const handleUpdateTransaction = async (updated: Transaction): Promise<void> => {
+    if (!ensureOwnerWritable()) {
+      throw new Error('Aksi ini hanya dapat dilakukan oleh akun Owner.');
+    }
+    const { updatedAt, updatedBy } = await updateTransactionDoc(updated, userProfile);
+    const savedTransaction: Transaction = {
+      ...updated,
+      updatedAt,
+      updatedBy,
+    };
     setTransactions((prev) => {
-      const next = prev.map((t) => (t.id === updated.id ? updated : t));
+      const next = prev.map((t) => (t.id === savedTransaction.id ? savedTransaction : t));
       saveTransactions(next);
       return next;
     });
-    void updateTransactionDoc(updated)
-      .then(() => showToast('Perubahan pesanan disimpan & laporan diperbarui'))
-      .catch((error) => showToast(formatFirebaseErrorMessage(error)));
+    setActiveReceipt((curr) =>
+      curr && curr.transaction.id === savedTransaction.id
+        ? { ...curr, transaction: savedTransaction }
+        : curr
+    );
+    showToast('Perubahan struk disimpan & laporan diperbarui');
   };
 
   const handleDeleteTransaction = (id: string) => {
@@ -626,7 +723,8 @@ export default function App() {
       saveTransactions(next);
       return next;
     });
-    void deleteTransactionDoc(id)
+    setActiveReceipt((curr) => (curr && curr.transaction.id === id ? null : curr));
+    void deleteTransactionDoc(id, userProfile)
       .then(() => showToast('Transaksi dihapus dari Firestore'))
       .catch((error) => showToast(formatFirebaseErrorMessage(error)));
   };
@@ -849,16 +947,68 @@ export default function App() {
   };
 
   // Employee & Attendance CRUD handlers (Owner only -> Firestore + local cache)
-  const handleAddEmployee = (employee: EmployeeItem) => {
-    if (!ensureOwnerWritable()) return;
+  const handleRegisterCashier = async (
+    payload: CashierRegistrationPayload
+  ): Promise<void> => {
+    if (!ensureOwnerWritable()) {
+      throw new Error('Aksi ini hanya dapat dilakukan oleh akun Owner.');
+    }
+    const { profile, employee } = await registerCashierProfileAndEmployeeBatch(
+      payload,
+      employees,
+      userProfile
+    );
+    setCashierUsers((prev) => {
+      const filtered = prev.filter((u) => u.uid !== profile.uid);
+      return [...filtered, profile].sort((a, b) => a.name.localeCompare(b.name, 'id'));
+    });
     setEmployees((prev) => {
-      const next = [...prev, employee].sort((a, b) => a.name.localeCompare(b.name, 'id'));
+      const filtered = prev.filter((e) => e.id !== employee.id && e.linkedUid !== profile.uid);
+      const next = [...filtered, employee].sort((a, b) => a.name.localeCompare(b.name, 'id'));
       saveEmployees(next);
       return next;
     });
-    void upsertEmployeeDoc(employee)
-      .then(() => showToast(`Karyawan "${employee.name}" ditambahkan`))
-      .catch((error) => showToast(formatFirebaseErrorMessage(error)));
+    showToast(`Profil kasir "${profile.name}" berhasil didaftarkan`);
+  };
+
+  const handleUpdateCashierAndWage = async (
+    cashier: UserProfile,
+    employee: EmployeeItem,
+    oldName: string
+  ): Promise<void> => {
+    if (!ensureOwnerWritable()) {
+      throw new Error('Aksi ini hanya dapat dilakukan oleh akun Owner.');
+    }
+    await updateCashierProfileAndWageBatch(cashier, employee, oldName, userProfile);
+    setCashierUsers((prev) =>
+      prev
+        .map((u) => (u.uid === cashier.uid ? cashier : u))
+        .sort((a, b) => a.name.localeCompare(b.name, 'id'))
+    );
+    setEmployees((prev) => {
+      const exists = prev.some((e) => e.id === employee.id || e.linkedUid === cashier.uid);
+      const next = (
+        exists
+          ? prev.map((e) =>
+              e.id === employee.id || e.linkedUid === cashier.uid ? employee : e
+            )
+          : [...prev, employee]
+      ).sort((a, b) => a.name.localeCompare(b.name, 'id'));
+      saveEmployees(next);
+      return next;
+    });
+    if (oldName !== cashier.name) {
+      setEmployeeAttendance((prev) => {
+        const next = prev.map((r) =>
+          r.employeeId === employee.id
+            ? { ...r, employeeName: cashier.name, userUid: cashier.uid }
+            : r
+        );
+        saveEmployeeAttendance(next);
+        return next;
+      });
+    }
+    showToast(`Profil & tarif "${cashier.name}" disimpan`);
   };
 
   const handleUpdateEmployee = (oldName: string, updated: EmployeeItem) => {
@@ -940,6 +1090,106 @@ export default function App() {
       .catch((error) => showToast(formatFirebaseErrorMessage(error)));
   };
 
+  // Selfie Attendance Settings & Submissions handlers
+  const handleSaveAttendanceSettings = async (next: AttendanceSettings): Promise<void> => {
+    if (!ensureOwnerWritable()) {
+      throw new Error('Aksi ini hanya dapat dilakukan oleh akun Owner.');
+    }
+    const saved = await saveAttendanceSettingsDoc(next, userProfile);
+    setAttendanceSettings(saved);
+    saveAttendanceSettings(saved);
+    showToast('Pengaturan jam absen disimpan ke Firestore');
+  };
+
+  const handleSubmitSelfAttendance = async (
+    submission: AttendanceSubmission
+  ): Promise<void> => {
+    const saved = await createAttendanceSubmissionDoc(submission, userProfile);
+    setAttendanceSubmissions((prev) => {
+      const filtered = prev.filter((s) => s.id !== saved.id);
+      return [saved, ...filtered].sort((a, b) =>
+        (b.submittedAt || '').localeCompare(a.submittedAt || '')
+      );
+    });
+    showToast('Pengajuan absen selfie terkirim, menunggu konfirmasi Owner');
+  };
+
+  const handleApproveSubmission = async (
+    submission: AttendanceSubmission,
+    attendanceRecord: EmployeeAttendance,
+    ownerNote: string
+  ): Promise<void> => {
+    if (!ensureOwnerWritable()) {
+      throw new Error('Aksi ini hanya dapat dilakukan oleh akun Owner.');
+    }
+    const meta = await approveAttendanceSubmissionBatch(
+      submission,
+      attendanceRecord,
+      ownerNote,
+      userProfile
+    );
+    setAttendanceSubmissions((prev) =>
+      prev.map((s) =>
+        s.id === submission.id
+          ? {
+              ...s,
+              status: 'approved',
+              employeeId: attendanceRecord.employeeId,
+              employeeName: attendanceRecord.employeeName,
+              dailyWage: attendanceRecord.dailyWage,
+              mealAllowance: attendanceRecord.mealAllowance,
+              incentive: attendanceRecord.incentive,
+              total: attendanceRecord.total,
+              ownerNote: meta.ownerNote,
+              reviewedAt: meta.reviewedAt,
+              reviewedBy: meta.reviewedBy,
+              attendanceRecordId: attendanceRecord.id,
+            }
+          : s
+      )
+    );
+    setEmployeeAttendance((prev) => {
+      const exists = prev.some((r) => r.id === attendanceRecord.id);
+      const next = exists
+        ? prev.map((r) => (r.id === attendanceRecord.id ? attendanceRecord : r))
+        : [attendanceRecord, ...prev];
+      saveEmployeeAttendance(next);
+      return next;
+    });
+    showToast(`Absen ${attendanceRecord.employeeName} disetujui & masuk rekap upah`);
+  };
+
+  const handleRejectSubmission = async (
+    submissionId: string,
+    ownerNote: string
+  ): Promise<void> => {
+    if (!ensureOwnerWritable()) {
+      throw new Error('Aksi ini hanya dapat dilakukan oleh akun Owner.');
+    }
+    const meta = await rejectAttendanceSubmissionDoc(submissionId, ownerNote, userProfile);
+    setAttendanceSubmissions((prev) =>
+      prev.map((s) =>
+        s.id === submissionId
+          ? {
+              ...s,
+              status: 'rejected',
+              ownerNote: meta.ownerNote,
+              reviewedAt: meta.reviewedAt,
+              reviewedBy: meta.reviewedBy,
+            }
+          : s
+      )
+    );
+    showToast('Pengajuan absen ditolak');
+  };
+
+  const handleDeleteSubmission = async (submissionId: string): Promise<void> => {
+    if (!ensureOwnerWritable()) return;
+    await deleteAttendanceSubmissionDoc(submissionId, userProfile);
+    setAttendanceSubmissions((prev) => prev.filter((s) => s.id !== submissionId));
+    showToast('Pengajuan absen dihapus');
+  };
+
   // Settings handlers (Paper Size & QRIS)
   const handleChangePaperSize = (size: ThermalPaperSize) => {
     setPaperSize(size);
@@ -998,6 +1248,7 @@ export default function App() {
     : [
         { id: 'kasir', label: 'Kasir' },
         { id: 'pesanan', label: 'Pesanan' },
+        { id: 'karyawan', label: 'Karyawan' },
       ];
 
   const syncErrorEntries = Object.entries(syncErrors);
@@ -1107,9 +1358,18 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: Install button + Connection status indicator + Logout button */}
+          {/* Zone 3: Install button + Active User Name + Connection status + Logout button */}
           <div className="flex shrink-0 items-center gap-2">
             <PWAInstallButton />
+
+            {userProfile?.name && (
+              <span
+                className="hidden max-w-[140px] truncate text-xs font-semibold text-[#374151] lg:inline"
+                title={`${userProfile.name} (${userProfile.role})`}
+              >
+                {userProfile.name}
+              </span>
+            )}
 
             <span
               className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-semibold whitespace-nowrap ${statusMeta.cls}`}
@@ -1199,6 +1459,7 @@ export default function App() {
         {activeTab === 'pesanan' && (
           <OrdersView
             transactions={transactions}
+            menuItems={menuItems}
             userProfile={userProfile}
             onReprintTransaction={(trx) =>
               setActiveReceipt({ transaction: trx, mode: 'reprint' })
@@ -1245,11 +1506,13 @@ export default function App() {
         {activeTab === 'laporan' && (
           <ReportView
             transactions={transactions}
+            menuItems={menuItems}
             userProfile={userProfile}
             onOpenQrisSettings={() => setQrisModalOpen(true)}
             onReprintTransaction={(trx) =>
               setActiveReceipt({ transaction: trx, mode: 'reprint' })
             }
+            onUpdateTransaction={handleUpdateTransaction}
             onDeleteTransaction={handleDeleteTransaction}
           />
         )}
@@ -1257,15 +1520,25 @@ export default function App() {
         {activeTab === 'karyawan' && (
           <EmployeeView
             employees={employees}
-            attendanceRecords={employeeAttendance}
+            cashierUsers={cashierUsers}
+            attendanceRecords={isOwnerRole ? employeeAttendance : myAttendanceRecords}
             wageSettings={employeeWages}
+            attendanceSettings={attendanceSettings}
+            attendanceSubmissions={attendanceSubmissions}
+            myEmployeeDoc={myEmployeeDoc}
             userProfile={userProfile}
-            onAddEmployee={handleAddEmployee}
+            onRegisterCashier={handleRegisterCashier}
+            onUpdateCashierAndWage={handleUpdateCashierAndWage}
             onUpdateEmployee={handleUpdateEmployee}
             onDeleteEmployee={handleDeleteEmployee}
             onSaveWageSettings={handleSaveWageSettings}
+            onSaveAttendanceSettings={handleSaveAttendanceSettings}
             onSaveAttendance={handleSaveAttendance}
             onDeleteAttendance={handleDeleteAttendance}
+            onSubmitSelfAttendance={handleSubmitSelfAttendance}
+            onApproveSubmission={handleApproveSubmission}
+            onRejectSubmission={handleRejectSubmission}
+            onDeleteSubmission={handleDeleteSubmission}
           />
         )}
       </main>
@@ -1277,7 +1550,7 @@ export default function App() {
       >
         <div
           className={`grid h-16 items-center ${
-            isOwnerRole ? 'grid-cols-6' : 'grid-cols-2'
+            isOwnerRole ? 'grid-cols-6' : 'grid-cols-3'
           }`}
         >
           <button
@@ -1348,6 +1621,18 @@ export default function App() {
                 <span className="text-[10px] font-semibold">Karyawan</span>
               </button>
             </>
+          )}
+          {!isOwnerRole && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('karyawan')}
+              className={`flex h-full flex-col items-center justify-center gap-1 transition-colors ${
+                activeTab === 'karyawan' ? 'text-[#0F766E]' : 'text-[#6B7280]'
+              }`}
+            >
+              <Users className="h-5 w-5" />
+              <span className="text-[10px] font-semibold">Karyawan</span>
+            </button>
           )}
         </div>
       </nav>

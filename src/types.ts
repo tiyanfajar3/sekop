@@ -1,6 +1,6 @@
 export type AppTab = 'kasir' | 'pesanan' | 'menu' | 'dompet' | 'laporan' | 'karyawan';
 
-export type PaymentMethod = 'cash' | 'qris';
+export type PaymentMethod = 'cash' | 'qris' | 'transfer';
 
 export type ThermalPaperSize = '58mm' | '80mm';
 
@@ -50,6 +50,7 @@ export interface MenuItem {
   name: string;
   category: string;
   price: number;
+  fee?: number;
   available: boolean;
   createdAt: string;
 }
@@ -69,6 +70,9 @@ export interface TransactionItem {
   price: number;
   qty: number;
   subtotal: number;
+  fee?: number;
+  priceOverride?: boolean;
+  priceOverrideReason?: string | null;
 }
 
 export interface Transaction {
@@ -84,6 +88,8 @@ export interface Transaction {
   createdAt: string;
   isBackdated?: boolean;
   recordedAt?: string | null;
+  updatedAt?: string | null;
+  updatedBy?: string | null;
 }
 
 export type DateRangeFilter =
@@ -120,11 +126,27 @@ export type ConnectionStatus = 'online' | 'offline' | 'connecting' | 'error';
 
 export type AttendanceStatus = 'hadir' | 'izin';
 
+export type AttendanceSubmissionStatus = 'pending' | 'approved' | 'rejected';
+
+export interface AttendanceSettings {
+  enabled: boolean;
+  startTime: string; // HH:mm (e.g. "08:00")
+  lateToleranceMinutes: number; // optional tolerance in minutes
+  allowEarlyOverride: boolean;
+  overrideNote: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
 export interface EmployeeItem {
   id: string;
   name: string;
   isActive: boolean;
   createdAt: string;
+  linkedUid?: string | null;
+  dailyWage?: number | null;
+  mealAllowance?: number | null;
+  defaultIncentive?: number | null;
 }
 
 export interface EmployeeWageSettings {
@@ -137,6 +159,7 @@ export interface EmployeeAttendance {
   id: string;
   employeeId: string;
   employeeName: string;
+  userUid?: string | null;
   date: string; // YYYY-MM-DD
   status: AttendanceStatus;
   dailyWage: number;
@@ -146,4 +169,29 @@ export interface EmployeeAttendance {
   note: string;
   createdAt: string;
   updatedAt?: string;
+  submissionId?: string | null;
 }
+
+export interface AttendanceSubmission {
+  id: string; // `${date}__${userUid}`
+  date: string; // YYYY-MM-DD
+  submittedAt: string; // ISO string
+  userUid: string;
+  userEmail?: string;
+  employeeId?: string | null;
+  employeeName: string;
+  status: AttendanceSubmissionStatus;
+  isLate: boolean;
+  lateMinutes: number;
+  selfieUrl: string; // lightweight compressed JPEG data URL
+  dailyWage: number;
+  mealAllowance: number;
+  incentive: number;
+  total: number;
+  employeeNote: string;
+  ownerNote: string;
+  reviewedAt?: string | null;
+  reviewedBy?: string | null;
+  attendanceRecordId?: string | null;
+}
+

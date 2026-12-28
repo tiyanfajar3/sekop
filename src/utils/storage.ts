@@ -5,11 +5,13 @@ import {
   buildSeedWallets,
   buildSeedWalletTransactions,
   CATEGORY_COLOR_PRESETS,
+  DEFAULT_ATTENDANCE_SETTINGS,
   DEFAULT_EMPLOYEE_WAGES,
   DEFAULT_EXPENSE_CATEGORIES,
   SEED_VERSION,
 } from '../data/seed';
 import {
+  AttendanceSettings,
   CategoryItem,
   EmployeeAttendance,
   EmployeeItem,
@@ -59,10 +61,16 @@ export function ensureLatestSeedVersion(): void {
 
 function normalizeTransaction(raw: Partial<Transaction>): Transaction | null {
   if (!raw || !raw.id || !Array.isArray(raw.items)) return null;
-  const paymentMethod = raw.paymentMethod === 'qris' ? 'qris' : 'cash';
+  const paymentMethod =
+    raw.paymentMethod === 'qris'
+      ? 'qris'
+      : raw.paymentMethod === 'transfer'
+        ? 'transfer'
+        : 'cash';
+  const isCash = paymentMethod === 'cash';
   const total = Number(raw.total) || 0;
-  const paid = paymentMethod === 'qris' ? total : Number(raw.paid) || 0;
-  const change = paymentMethod === 'qris' ? 0 : Math.max(0, Number(raw.change ?? paid - total) || 0);
+  const paid = isCash ? Number(raw.paid) || 0 : total;
+  const change = isCash ? Math.max(0, Number(raw.change ?? paid - total) || 0) : 0;
 
   return {
     id: raw.id,
@@ -77,6 +85,8 @@ function normalizeTransaction(raw: Partial<Transaction>): Transaction | null {
     createdAt: raw.createdAt || new Date().toISOString(),
     ...(raw.isBackdated === true ? { isBackdated: true } : {}),
     ...(typeof raw.recordedAt === 'string' && raw.recordedAt ? { recordedAt: raw.recordedAt } : {}),
+    ...(typeof raw.updatedAt === 'string' && raw.updatedAt ? { updatedAt: raw.updatedAt } : {}),
+    ...(typeof raw.updatedBy === 'string' && raw.updatedBy ? { updatedBy: raw.updatedBy } : {}),
   };
 }
 
@@ -372,5 +382,56 @@ export function saveEmployeeWages(wages: EmployeeWageSettings): void {
     // Ignore storage error
   }
 }
+
+const ATTENDANCE_SETTINGS_STORAGE_KEY = 'sekop_pos_attendance_settings_v1';
+
+export function loadAttendanceSettings(): AttendanceSettings {
+  try {
+    const raw = window.localStorage.getItem(ATTENDANCE_SETTINGS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<AttendanceSettings>;
+      return normalizeAttendanceSettings(parsed);
+    }
+  } catch {
+    // Ignore storage error
+  }
+  return { ...DEFAULT_ATTENDANCE_SETTINGS };
+}
+
+export function normalizeAttendanceSettings(
+  raw: Partial<AttendanceSettings> | null | undefined
+): AttendanceSettings {
+  if (!raw) return { ...DEFAULT_ATTENDANCE_SETTINGS };
+  const validTime =
+    typeof raw.startTime === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(raw.startTime)
+      ? raw.startTime
+      : DEFAULT_ATTENDANCE_SETTINGS.startTime;
+  const rawTolerance = Number(raw.lateToleranceMinutes);
+  const tolerance =
+    Number.isFinite(rawTolerance) && rawTolerance >= 0 && rawTolerance <= 240
+      ? Math.round(rawTolerance)
+      : DEFAULT_ATTENDANCE_SETTINGS.lateToleranceMinutes;
+  return {
+    enabled: raw.enabled !== false,
+    startTime: validTime,
+    lateToleranceMinutes: tolerance,
+    allowEarlyOverride: raw.allowEarlyOverride === true,
+    overrideNote: typeof raw.overrideNote === 'string' ? raw.overrideNote.trim() : '',
+    ...(typeof raw.updatedAt === 'string' ? { updatedAt: raw.updatedAt } : {}),
+    ...(typeof raw.updatedBy === 'string' ? { updatedBy: raw.updatedBy } : {}),
+  };
+}
+
+export function saveAttendanceSettings(settings: AttendanceSettings): void {
+  try {
+    window.localStorage.setItem(
+      ATTENDANCE_SETTINGS_STORAGE_KEY,
+      JSON.stringify(normalizeAttendanceSettings(settings))
+    );
+  } catch {
+    // Ignore storage error
+  }
+}
+
 
 

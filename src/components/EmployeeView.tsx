@@ -3,7 +3,7 @@ import {
   Users,
   Settings2,
   Printer,
-  Plus,
+  UserPlus,
   Pencil,
   Trash2,
   X,
@@ -11,14 +11,18 @@ import {
   AlertCircle,
   Calendar,
   RotateCcw,
+  Clock,
 } from 'lucide-react';
 import {
+  AttendanceSettings,
   AttendanceStatus,
+  AttendanceSubmission,
   EmployeeAttendance,
   EmployeeItem,
   EmployeeWageSettings,
   UserProfile,
 } from '../types';
+import { CashierRegistrationPayload } from '../lib/firestoreService';
 import {
   formatDateOnly,
   formatFullDateId,
@@ -27,21 +31,45 @@ import {
   generateId,
   parseCurrencyDigits,
 } from '../utils/format';
+import { resolveEmployeeWageRates } from '../utils/attendance';
 import { OwnerAccessDenied } from './OwnerAccessDenied';
 import { ConfirmDialog } from './ConfirmDialog';
 import { SekopLogo } from './SekopLogo';
+import { AttendanceSettingsModal } from './AttendanceSettingsModal';
+import { AttendanceApprovalSection } from './AttendanceApprovalSection';
+import { EmployeeSelfAttendanceView } from './EmployeeSelfAttendanceView';
+import { MotivationBanner } from './MotivationBanner';
+import { RegisterCashierModal } from './RegisterCashierModal';
 
 interface EmployeeViewProps {
   employees: EmployeeItem[];
+  cashierUsers: UserProfile[];
   attendanceRecords: EmployeeAttendance[];
   wageSettings: EmployeeWageSettings;
+  attendanceSettings: AttendanceSettings;
+  attendanceSubmissions: AttendanceSubmission[];
+  myEmployeeDoc: EmployeeItem | null;
   userProfile: UserProfile | null;
-  onAddEmployee: (employee: EmployeeItem) => void;
+  onRegisterCashier: (payload: CashierRegistrationPayload) => Promise<void>;
+  onUpdateCashierAndWage: (
+    cashier: UserProfile,
+    employee: EmployeeItem,
+    oldName: string
+  ) => Promise<void>;
   onUpdateEmployee: (oldName: string, updated: EmployeeItem) => void;
   onDeleteEmployee: (employeeId: string) => void;
   onSaveWageSettings: (settings: EmployeeWageSettings) => void;
+  onSaveAttendanceSettings: (settings: AttendanceSettings) => Promise<void>;
   onSaveAttendance: (record: EmployeeAttendance) => void;
   onDeleteAttendance: (recordId: string) => void;
+  onSubmitSelfAttendance: (submission: AttendanceSubmission) => Promise<void>;
+  onApproveSubmission: (
+    submission: AttendanceSubmission,
+    attendanceRecord: EmployeeAttendance,
+    ownerNote: string
+  ) => Promise<void>;
+  onRejectSubmission: (submissionId: string, ownerNote: string) => Promise<void>;
+  onDeleteSubmission: (submissionId: string) => Promise<void>;
 }
 
 function getTodayDateInput(): string {
@@ -74,15 +102,25 @@ type DateFilterMode = 'month' | 'range' | 'all';
 
 export function EmployeeView({
   employees,
+  cashierUsers,
   attendanceRecords,
   wageSettings,
+  attendanceSettings,
+  attendanceSubmissions,
+  myEmployeeDoc,
   userProfile,
-  onAddEmployee,
+  onRegisterCashier,
+  onUpdateCashierAndWage,
   onUpdateEmployee,
   onDeleteEmployee,
   onSaveWageSettings,
+  onSaveAttendanceSettings,
   onSaveAttendance,
   onDeleteAttendance,
+  onSubmitSelfAttendance,
+  onApproveSubmission,
+  onRejectSubmission,
+  onDeleteSubmission,
 }: EmployeeViewProps) {
   // Filters
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string>('all');
@@ -110,10 +148,15 @@ export function EmployeeView({
 
   // Manage Employees & Default Wage Settings Modal
   const [manageModalOpen, setManageModalOpen] = useState(false);
-  const [newEmpName, setNewEmpName] = useState('');
-  const [editingEmpId, setEditingEmpId] = useState<string | null>(null);
-  const [editingEmpName, setEditingEmpName] = useState('');
-  const [editingEmpActive, setEditingEmpActive] = useState(true);
+  const [attSettingsModalOpen, setAttSettingsModalOpen] = useState(false);
+  const [registerCashierOpen, setRegisterCashierOpen] = useState(false);
+  const [editingCashierUid, setEditingCashierUid] = useState<string | null>(null);
+  const [editingCashierName, setEditingCashierName] = useState('');
+  const [editingCashierActive, setEditingCashierActive] = useState(true);
+  const [editingCashierDailyRaw, setEditingCashierDailyRaw] = useState('');
+  const [editingCashierMealRaw, setEditingCashierMealRaw] = useState('');
+  const [editingCashierIncentiveRaw, setEditingCashierIncentiveRaw] = useState('');
+  const [savingCashier, setSavingCashier] = useState(false);
   const [empModalError, setEmpModalError] = useState<string | null>(null);
 
   const [wageDailyRaw, setWageDailyRaw] = useState<string>(() =>
@@ -277,8 +320,23 @@ export function EmployeeView({
     return map;
   }, [employees]);
 
-  if (!userProfile || userProfile.role !== 'owner' || !userProfile.isActive) {
-    return <OwnerAccessDenied featureName="Karyawan & Rekap Upah" userProfile={userProfile} />;
+  if (!userProfile || !userProfile.isActive) {
+    return <OwnerAccessDenied featureName="Karyawan & Absensi" userProfile={userProfile} />;
+  }
+
+  // Non-Owner (kasir/karyawan) ONLY sees selfie check-in card + personal read-only wage report & history
+  if (userProfile.role !== 'owner') {
+    return (
+      <EmployeeSelfAttendanceView
+        userProfile={userProfile}
+        myEmployeeDoc={myEmployeeDoc}
+        myAttendanceRecords={attendanceRecords}
+        attendanceSettings={attendanceSettings}
+        wageSettings={wageSettings}
+        mySubmissions={attendanceSubmissions}
+        onSubmitAttendance={onSubmitSelfAttendance}
+      />
+    );
   }
 
   // Computed form preview total
@@ -319,6 +377,7 @@ export function EmployeeView({
       id: existing ? existing.id : generateId('att'),
       employeeId: emp.id,
       employeeName: emp.name,
+      userUid: emp.linkedUid ?? existing?.userUid ?? null,
       date: formDate,
       status: formStatus,
       dailyWage: formDailyWage,
@@ -347,51 +406,61 @@ export function EmployeeView({
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Manage Employees handlers
-  const handleAddEmployeeSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    const clean = newEmpName.trim();
+  // Manage Kasir Account & Wage handlers (bound strictly to Firebase users/{uid} with role === 'kasir')
+  const handleSaveCashierAndWage = async (cashier: UserProfile) => {
+    const clean = editingCashierName.trim();
     if (!clean) {
-      setEmpModalError('Nama karyawan wajib diisi.');
+      setEmpModalError('Nama kasir tidak boleh kosong.');
       return;
     }
-    if (employees.some((emp) => emp.name.toLowerCase() === clean.toLowerCase())) {
-      setEmpModalError('Nama karyawan sudah terdaftar.');
-      return;
-    }
-    const created: EmployeeItem = {
-      id: generateId('emp'),
+    const existingEmp = employees.find((e) => e.linkedUid === cashier.uid);
+    const oldName = existingEmp?.name || cashier.name;
+    const cleanDaily = editingCashierDailyRaw.trim();
+    const cleanMeal = editingCashierMealRaw.trim();
+    const cleanIncentive = editingCashierIncentiveRaw.trim();
+
+    const updatedEmp: EmployeeItem = {
+      id: existingEmp ? existingEmp.id : `emp_${cashier.uid}`,
       name: clean,
-      isActive: true,
-      createdAt: new Date().toISOString(),
+      isActive: editingCashierActive,
+      createdAt: existingEmp ? existingEmp.createdAt : new Date().toISOString(),
+      linkedUid: cashier.uid,
+      dailyWage: cleanDaily ? parseCurrencyDigits(cleanDaily) : null,
+      mealAllowance: cleanMeal ? parseCurrencyDigits(cleanMeal) : null,
+      defaultIncentive: cleanIncentive ? parseCurrencyDigits(cleanIncentive) : null,
     };
-    onAddEmployee(created);
-    if (!formEmployeeId) setFormEmployeeId(created.id);
-    setNewEmpName('');
+
+    setSavingCashier(true);
     setEmpModalError(null);
+    try {
+      await onUpdateCashierAndWage(
+        {
+          ...cashier,
+          name: clean,
+          isActive: editingCashierActive,
+        },
+        updatedEmp,
+        oldName
+      );
+      setEditingCashierUid(null);
+    } catch (err) {
+      setEmpModalError(
+        err instanceof Error ? err.message : 'Gagal menyimpan tarif kasir.'
+      );
+    } finally {
+      setSavingCashier(false);
+    }
   };
 
-  const handleSaveEditEmployee = (emp: EmployeeItem) => {
-    const clean = editingEmpName.trim();
-    if (!clean) {
-      setEmpModalError('Nama karyawan tidak boleh kosong.');
-      return;
-    }
-    if (
-      employees.some(
-        (other) => other.id !== emp.id && other.name.toLowerCase() === clean.toLowerCase()
-      )
-    ) {
-      setEmpModalError('Nama karyawan sudah digunakan.');
-      return;
-    }
-    onUpdateEmployee(emp.name, {
-      ...emp,
-      name: clean,
-      isActive: editingEmpActive,
+  const handleLinkLegacyEmployeeToCashier = (legacyEmp: EmployeeItem, targetUid: string) => {
+    const targetUser = cashierUsers.find((u) => u.uid === targetUid);
+    if (!targetUser) return;
+    onUpdateEmployee(legacyEmp.name, {
+      ...legacyEmp,
+      name: targetUser.name,
+      isActive: targetUser.isActive,
+      linkedUid: targetUser.uid,
     });
-    setEditingEmpId(null);
-    setEmpModalError(null);
   };
 
   const handleSaveDefaultWages = (e: FormEvent) => {
@@ -474,6 +543,17 @@ export function EmployeeView({
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
+              onClick={() => setAttSettingsModalOpen(true)}
+              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[#CCFBF1] bg-[#F0FDFA] px-4 text-sm font-semibold text-[#0F766E] transition-colors hover:bg-[#CCFBF1] active:scale-[0.98]"
+            >
+              <Clock className="h-4 w-4" />
+              <span>
+                Pengaturan Jam Absen ({attendanceSettings.enabled ? attendanceSettings.startTime : 'Nonaktif'})
+              </span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setManageModalOpen(true)}
               className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#0F766E] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#115E59] active:scale-[0.98]"
             >
@@ -491,6 +571,22 @@ export function EmployeeView({
             </button>
           </div>
         </div>
+
+        <MotivationBanner
+          name={userProfile.name}
+          role={userProfile.role}
+          className="mt-4"
+        />
+
+        {/* Konfirmasi Pengajuan Absen Selfie (Khusus Owner) */}
+        <AttendanceApprovalSection
+          submissions={attendanceSubmissions}
+          employees={employees}
+          wageSettings={wageSettings}
+          onApprove={onApproveSubmission}
+          onReject={onRejectSubmission}
+          onDeleteSubmission={onDeleteSubmission}
+        />
 
         {/* Form Input Kehadiran / Catatan Upah Harian */}
         <section className="mt-6 rounded-2xl border border-[#E5E7EB] bg-white p-5 sm:p-6">
@@ -526,11 +622,11 @@ export function EmployeeView({
               </p>
               <button
                 type="button"
-                onClick={() => setManageModalOpen(true)}
+                onClick={() => setRegisterCashierOpen(true)}
                 className="mt-4 inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#0F766E] px-4 text-xs font-semibold text-white hover:bg-[#115E59]"
               >
-                <Plus className="h-4 w-4" />
-                <span>Tambah Karyawan</span>
+                <UserPlus className="h-4 w-4" />
+                <span>Daftarkan Profil Kasir</span>
               </button>
             </div>
           ) : (
@@ -1219,127 +1315,206 @@ export function EmployeeView({
               </div>
             </form>
 
-            {/* Add New Employee */}
-            <form onSubmit={handleAddEmployeeSubmit} className="mt-5">
-              <label
-                htmlFor="new-emp-name"
-                className="mb-1.5 block text-xs font-semibold text-[#374151]"
-              >
-                Tambah Karyawan Baru
-              </label>
-              <div className="flex gap-2">
-                <input
-                  id="new-emp-name"
-                  type="text"
-                  value={newEmpName}
-                  onChange={(e) => {
-                    setNewEmpName(e.target.value);
-                    if (empModalError) setEmpModalError(null);
-                  }}
-                  placeholder="Contoh: Dika, Sinta, Aldi"
-                  className="min-h-[42px] flex-1 rounded-xl border border-[#D1D5DB] bg-white px-3.5 text-sm font-medium text-[#111827] focus:border-[#0F766E] focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#0F766E] px-4 text-sm font-semibold text-white hover:bg-[#115E59]"
-                >
-                  <Plus className="h-4 w-4" />
-                  <span>Tambah</span>
-                </button>
+            {/* Bind New Cashier Profile Action (no free-text unlinked employee add) */}
+            <div className="mt-5 flex flex-col gap-3 rounded-xl border border-[#CCFBF1] bg-[#F0FDFA] p-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="text-xs">
+                <p className="font-bold text-[#0F766E]">
+                  Wajib Terikat Akun Firebase Auth
+                </p>
+                <p className="mt-0.5 text-[#115E59]">
+                  Karyawan hanya dapat ditambahkan dengan menautkan akun <code className="font-mono">users/&#123;uid&#125;</code> ber-role <strong>kasir</strong>.
+                </p>
               </div>
-              {empModalError && (
-                <p className="mt-1.5 text-xs font-semibold text-[#B91C1C]">{empModalError}</p>
-              )}
-            </form>
+              <button
+                type="button"
+                onClick={() => setRegisterCashierOpen(true)}
+                className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#0F766E] px-4 text-xs font-bold text-white transition-colors hover:bg-[#115E59]"
+              >
+                <UserPlus className="h-4 w-4" />
+                <span>Daftarkan Profil Kasir</span>
+              </button>
+            </div>
 
-            {/* Employee List */}
+            {empModalError && (
+              <p className="mt-3 text-xs font-semibold text-[#B91C1C]">{empModalError}</p>
+            )}
+
+            {/* Kasir Accounts from Firestore users/{uid} */}
             <div className="mt-5">
               <h3 className="text-xs font-bold tracking-wider text-[#374151] uppercase">
-                Daftar Karyawan ({employees.length})
+                Akun Kasir Terdaftar di Firestore ({cashierUsers.length})
               </h3>
               <div className="mt-2 divide-y divide-[#F3F4F6] rounded-xl border border-[#E5E7EB]">
-                {employees.length === 0 ? (
+                {cashierUsers.length === 0 ? (
                   <p className="px-4 py-6 text-center text-xs text-[#6B7280]">
-                    Belum ada karyawan terdaftar.
+                    Belum ada dokumen <code className="font-mono">users</code> ber-role <strong>kasir</strong>. Klik &ldquo;Daftarkan Profil Kasir&rdquo; untuk mengaitkan UID dari Firebase Auth.
                   </p>
                 ) : (
-                  employees.map((emp) => {
-                    const isEditing = editingEmpId === emp.id;
+                  cashierUsers.map((cashier) => {
+                    const linkedEmp = employees.find((e) => e.linkedUid === cashier.uid);
+                    const effRates = resolveEmployeeWageRates(linkedEmp, wageSettings);
+                    const hasCustomRate =
+                      typeof linkedEmp?.dailyWage === 'number' ||
+                      typeof linkedEmp?.mealAllowance === 'number' ||
+                      typeof linkedEmp?.defaultIncentive === 'number';
+                    const isEditing = editingCashierUid === cashier.uid;
+
                     return (
-                      <div
-                        key={emp.id}
-                        className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5"
-                      >
+                      <div key={cashier.uid} className="px-3.5 py-3">
                         {isEditing ? (
-                          <div className="flex flex-1 flex-wrap items-center gap-2">
-                            <input
-                              type="text"
-                              value={editingEmpName}
-                              onChange={(e) => setEditingEmpName(e.target.value)}
-                              className="min-h-[36px] min-w-[140px] flex-1 rounded-lg border border-[#0F766E] px-2.5 text-xs font-semibold"
-                            />
-                            <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#374151]">
+                          <div className="space-y-2.5">
+                            <div className="flex flex-wrap items-center gap-2">
                               <input
-                                type="checkbox"
-                                checked={editingEmpActive}
-                                onChange={(e) => setEditingEmpActive(e.target.checked)}
-                                className="h-4 w-4 rounded accent-[#0F766E]"
+                                type="text"
+                                value={editingCashierName}
+                                onChange={(e) => setEditingCashierName(e.target.value)}
+                                className="min-h-[36px] min-w-[140px] flex-1 rounded-lg border border-[#0F766E] px-2.5 text-xs font-semibold"
                               />
-                              Aktif
-                            </label>
-                            <button
-                              type="button"
-                              onClick={() => handleSaveEditEmployee(emp)}
-                              className="inline-flex min-h-[34px] items-center rounded-lg bg-[#0F766E] px-3 text-xs font-semibold text-white"
-                            >
-                              Simpan
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setEditingEmpId(null)}
-                              className="inline-flex min-h-[34px] items-center rounded-lg border border-[#E5E7EB] px-2.5 text-xs font-semibold text-[#4B5563]"
-                            >
-                              Batal
-                            </button>
+                              <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#374151]">
+                                <input
+                                  type="checkbox"
+                                  checked={editingCashierActive}
+                                  onChange={(e) =>
+                                    setEditingCashierActive(e.target.checked)
+                                  }
+                                  className="h-4 w-4 rounded accent-[#0F766E]"
+                                />
+                                Aktif
+                              </label>
+                            </div>
+                            <p className="font-mono text-[10px] text-[#6B7280]">
+                              {cashier.email} · UID: {cashier.uid}
+                            </p>
+                            <div className="grid gap-2 sm:grid-cols-3">
+                              <div>
+                                <label className="mb-0.5 block text-[10px] font-semibold text-[#6B7280]">
+                                  Upah Pokok (Kosong = Default)
+                                </label>
+                                <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  placeholder={String(wageSettings.dailyWage)}
+                                  value={editingCashierDailyRaw}
+                                  onChange={(e) =>
+                                    setEditingCashierDailyRaw(
+                                      e.target.value.replace(/[^\d]/g, '')
+                                    )
+                                  }
+                                  className="min-h-[34px] w-full rounded-lg border border-[#D1D5DB] px-2.5 font-mono text-xs tabular-nums focus:border-[#0F766E] focus:outline-none"
+                                />
+                              </div>
+                              <div>
+                                <label className="mb-0.5 block text-[10px] font-semibold text-[#6B7280]">
+                                  Uang Makan
+                                </label>
+                                <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  placeholder={String(wageSettings.mealAllowance)}
+                                  value={editingCashierMealRaw}
+                                  onChange={(e) =>
+                                    setEditingCashierMealRaw(
+                                      e.target.value.replace(/[^\d]/g, '')
+                                    )
+                                  }
+                                  className="min-h-[34px] w-full rounded-lg border border-[#D1D5DB] px-2.5 font-mono text-xs tabular-nums focus:border-[#0F766E] focus:outline-none"
+                                />
+                              </div>
+                              <div>
+                                <label className="mb-0.5 block text-[10px] font-semibold text-[#6B7280]">
+                                  Insentif
+                                </label>
+                                <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  placeholder={String(wageSettings.defaultIncentive)}
+                                  value={editingCashierIncentiveRaw}
+                                  onChange={(e) =>
+                                    setEditingCashierIncentiveRaw(
+                                      e.target.value.replace(/[^\d]/g, '')
+                                    )
+                                  }
+                                  className="min-h-[34px] w-full rounded-lg border border-[#D1D5DB] px-2.5 font-mono text-xs tabular-nums focus:border-[#0F766E] focus:outline-none"
+                                />
+                              </div>
+                            </div>
+                            <div className="flex items-center justify-end gap-2">
+                              <button
+                                type="button"
+                                disabled={savingCashier}
+                                onClick={() => setEditingCashierUid(null)}
+                                className="inline-flex min-h-[34px] items-center rounded-lg border border-[#E5E7EB] px-3 text-xs font-semibold text-[#4B5563]"
+                              >
+                                Batal
+                              </button>
+                              <button
+                                type="button"
+                                disabled={savingCashier}
+                                onClick={() => void handleSaveCashierAndWage(cashier)}
+                                className="inline-flex min-h-[34px] items-center rounded-lg bg-[#0F766E] px-3 text-xs font-semibold text-white disabled:opacity-60"
+                              >
+                                {savingCashier ? 'Menyimpan...' : 'Simpan Tarif'}
+                              </button>
+                            </div>
                           </div>
                         ) : (
-                          <>
-                            <div className="flex items-center gap-2.5">
-                              <span className="text-sm font-semibold text-[#111827]">
-                                {emp.name}
-                              </span>
-                              <span
-                                className={`text-[11px] font-semibold ${
-                                  emp.isActive ? 'text-[#0F766E]' : 'text-[#9CA3AF]'
-                                }`}
-                              >
-                                {emp.isActive ? 'Aktif' : 'Nonaktif'}
-                              </span>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-sm font-semibold text-[#111827]">
+                                  {cashier.name}
+                                </span>
+                                <span
+                                  className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                    cashier.isActive
+                                      ? 'bg-[#DCFCE7] text-[#166534]'
+                                      : 'bg-[#F3F4F6] text-[#6B7280]'
+                                  }`}
+                                >
+                                  {cashier.isActive ? 'Aktif' : 'Nonaktif'}
+                                </span>
+                              </div>
+                              <p className="mt-0.5 truncate font-mono text-[10px] text-[#6B7280]">
+                                {cashier.email} · UID: {cashier.uid}
+                              </p>
+                              <p className="mt-0.5 text-[11px] text-[#374151] tabular-nums">
+                                {hasCustomRate ? 'Tarif khusus: ' : 'Default: '}
+                                {formatRupiahCompact(effRates.dailyWage)} + Makan{' '}
+                                {formatRupiahCompact(effRates.mealAllowance)} + Ins{' '}
+                                {formatRupiahCompact(effRates.defaultIncentive)}
+                              </p>
                             </div>
                             <div className="flex items-center gap-1">
                               <button
                                 type="button"
                                 onClick={() => {
-                                  setEditingEmpId(emp.id);
-                                  setEditingEmpName(emp.name);
-                                  setEditingEmpActive(emp.isActive);
+                                  setEditingCashierUid(cashier.uid);
+                                  setEditingCashierName(cashier.name);
+                                  setEditingCashierActive(cashier.isActive);
+                                  setEditingCashierDailyRaw(
+                                    typeof linkedEmp?.dailyWage === 'number'
+                                      ? String(linkedEmp.dailyWage)
+                                      : ''
+                                  );
+                                  setEditingCashierMealRaw(
+                                    typeof linkedEmp?.mealAllowance === 'number'
+                                      ? String(linkedEmp.mealAllowance)
+                                      : ''
+                                  );
+                                  setEditingCashierIncentiveRaw(
+                                    typeof linkedEmp?.defaultIncentive === 'number'
+                                      ? String(linkedEmp.defaultIncentive)
+                                      : ''
+                                  );
                                   setEmpModalError(null);
                                 }}
-                                className="flex h-8 w-8 items-center justify-center rounded-lg text-[#4B5563] hover:bg-[#F3F4F6] hover:text-[#111827]"
-                                aria-label={`Edit ${emp.name}`}
+                                className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[#D1D5DB] bg-white px-2.5 text-[11px] font-semibold text-[#374151] hover:bg-[#F3F4F6]"
                               >
-                                <Pencil className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setDeleteEmpTarget(emp)}
-                                className="flex h-8 w-8 items-center justify-center rounded-lg text-[#6B7280] hover:bg-[#FEF2F2] hover:text-[#B91C1C]"
-                                aria-label={`Hapus ${emp.name}`}
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
+                                <Pencil className="h-3 w-3" />
+                                <span>Atur Tarif</span>
                               </button>
                             </div>
-                          </>
+                          </div>
                         )}
                       </div>
                     );
@@ -1347,6 +1522,64 @@ export function EmployeeView({
                 )}
               </div>
             </div>
+
+            {/* Legacy unlinked employees warning section (read/link/delete only — cannot add new) */}
+            {employees.some(
+              (emp) => !cashierUsers.some((u) => u.uid === emp.linkedUid)
+            ) && (
+              <div className="mt-5">
+                <h3 className="text-xs font-bold tracking-wider text-[#B45309] uppercase">
+                  Data Karyawan Lama Belum Tertaut Akun Kasir
+                </h3>
+                <div className="mt-2 divide-y divide-[#FDE68A]/50 rounded-xl border border-[#FDE68A] bg-[#FFFBEB]">
+                  {employees
+                    .filter((emp) => !cashierUsers.some((u) => u.uid === emp.linkedUid))
+                    .map((emp) => (
+                      <div
+                        key={emp.id}
+                        className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5"
+                      >
+                        <div className="min-w-0">
+                          <span className="text-xs font-semibold text-[#92400E]">
+                            {emp.name}
+                          </span>
+                          <p className="text-[10px] text-[#B45309]">
+                            Belum terikat ke akun <code className="font-mono">users/&#123;uid&#125;</code> ber-role kasir.
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          {cashierUsers.length > 0 && (
+                            <select
+                              defaultValue=""
+                              onChange={(e) => {
+                                if (e.target.value) {
+                                  handleLinkLegacyEmployeeToCashier(emp, e.target.value);
+                                }
+                              }}
+                              className="min-h-[32px] rounded-lg border border-[#FCD34D] bg-white px-2 text-[11px] font-semibold text-[#92400E]"
+                            >
+                              <option value="">Tautkan ke...</option>
+                              {cashierUsers.map((u) => (
+                                <option key={u.uid} value={u.uid}>
+                                  {u.name}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setDeleteEmpTarget(emp)}
+                            className="flex h-8 w-8 items-center justify-center rounded-lg text-[#B45309] hover:bg-[#FEE2E2] hover:text-[#B91C1C]"
+                            aria-label={`Hapus ${emp.name}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1368,6 +1601,22 @@ export function EmployeeView({
           if (deleteEmpTarget) onDeleteEmployee(deleteEmpTarget.id);
           setDeleteEmpTarget(null);
         }}
+      />
+
+      {/* Modal: Pengaturan Jam Absen (Khusus Owner) */}
+      <AttendanceSettingsModal
+        open={attSettingsModalOpen}
+        settings={attendanceSettings}
+        onSave={onSaveAttendanceSettings}
+        onClose={() => setAttSettingsModalOpen(false)}
+      />
+
+      {/* Modal: Daftarkan Profil Kasir (Khusus Owner) */}
+      <RegisterCashierModal
+        open={registerCashierOpen}
+        defaultWages={wageSettings}
+        onRegister={onRegisterCashier}
+        onClose={() => setRegisterCashierOpen(false)}
       />
 
       {/* Confirm Delete Attendance Row */}

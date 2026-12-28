@@ -1,4 +1,5 @@
 import {
+  AttendanceSettings,
   CategoryItem,
   EmployeeWageSettings,
   MenuItem,
@@ -515,5 +516,14 @@ export const DEFAULT_EMPLOYEE_WAGES: EmployeeWageSettings = {
   mealAllowance: 15000,
   defaultIncentive: 0,
 };
+
+export const DEFAULT_ATTENDANCE_SETTINGS: AttendanceSettings = {
+  enabled: true,
+  startTime: '08:00',
+  lateToleranceMinutes: 15,
+  allowEarlyOverride: false,
+  overrideNote: '',
+};
+
 
 

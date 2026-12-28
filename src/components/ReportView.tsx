@@ -1,32 +1,38 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Printer,
+  Pencil,
   Trash2,
   QrCode,
   Banknote,
+  Landmark,
   Calendar,
   RotateCcw,
   Search,
   X,
 } from 'lucide-react';
-import { DateRangeFilter, Transaction, UserProfile } from '../types';
+import { DateRangeFilter, MenuItem, Transaction, UserProfile } from '../types';
 import {
   formatDateOnly,
   formatDateTime,
+  formatPaymentMethodLabel,
   formatPlainNumber,
   formatRupiah,
   isSameDay,
 } from '../utils/format';
 import { ConfirmDialog } from './ConfirmDialog';
+import { EditTransactionModal } from './EditTransactionModal';
 import { OwnerAccessDenied } from './OwnerAccessDenied';
 import { SekopLogo } from './SekopLogo';
 import { TablePagination } from './TablePagination';
 
 interface ReportViewProps {
   transactions: Transaction[];
+  menuItems: MenuItem[];
   userProfile: UserProfile | null;
   onOpenQrisSettings: () => void;
   onReprintTransaction: (transaction: Transaction) => void;
+  onUpdateTransaction: (transaction: Transaction) => Promise<void> | void;
   onDeleteTransaction: (id: string) => void;
 }
 
@@ -56,15 +62,21 @@ function formatMonthLabel(monthValue: string): string {
 
 export function ReportView({
   transactions,
+  menuItems,
   userProfile,
   onOpenQrisSettings,
   onReprintTransaction,
+  onUpdateTransaction,
   onDeleteTransaction,
 }: ReportViewProps) {
+  const isOwner = Boolean(
+    userProfile && userProfile.isActive && userProfile.role === 'owner'
+  );
   const [dateFilter, setDateFilter] = useState<DateRangeFilter>('this_month');
   const [selectedMonth, setSelectedMonth] = useState<string>(() => getCurrentMonthValue());
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
+  const [editingTrx, setEditingTrx] = useState<Transaction | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Transaction | null>(null);
   const [printedAt, setPrintedAt] = useState<string>(() => new Date().toISOString());
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -150,6 +162,8 @@ export function ReportView({
     cashCount,
     qrisTotal,
     qrisCount,
+    transferTotal,
+    transferCount,
   } = useMemo(() => {
     const now = new Date();
     const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
@@ -227,6 +241,8 @@ export function ReportView({
     let cCount = 0;
     let qTotal = 0;
     let qCount = 0;
+    let trTotal = 0;
+    let trCount = 0;
     let fRev = 0;
 
     const menuStats = new Map<string, { name: string; qty: number; revenue: number }>();
@@ -235,6 +251,9 @@ export function ReportView({
       if (trx.paymentMethod === 'qris') {
         qTotal += trx.total;
         qCount += 1;
+      } else if (trx.paymentMethod === 'transfer') {
+        trTotal += trx.total;
+        trCount += 1;
       } else {
         cTotal += trx.total;
         cCount += 1;
@@ -265,11 +284,20 @@ export function ReportView({
       cashCount: cCount,
       qrisTotal: qTotal,
       qrisCount: qCount,
+      transferTotal: trTotal,
+      transferCount: trCount,
     };
   }, [transactions, dateFilter, selectedMonth, startDate, endDate]);
 
   const cashSharePct = filteredRevenue > 0 ? Math.round((cashTotal / filteredRevenue) * 100) : 0;
-  const qrisSharePct = filteredRevenue > 0 ? 100 - cashSharePct : 0;
+  const qrisSharePct = filteredRevenue > 0 ? Math.round((qrisTotal / filteredRevenue) * 100) : 0;
+  const transferSharePct =
+    filteredRevenue > 0
+      ? transferCount > 0
+        ? Math.max(0, 100 - cashSharePct - qrisSharePct)
+        : 0
+      : 0;
+  const hasTransfer = transferCount > 0;
   const maxTopQty = topMenus[0]?.qty ?? 1;
   const bestSeller = topMenus[0] ?? null;
 
@@ -281,7 +309,11 @@ export function ReportView({
 
     return filteredTransactions.filter((trx) => {
       const paymentLabel =
-        trx.paymentMethod === 'qris' ? 'qris lunas' : 'cash tunai';
+        trx.paymentMethod === 'qris'
+          ? 'qris lunas'
+          : trx.paymentMethod === 'transfer'
+            ? 'transfer bank lunas'
+            : 'cash tunai';
       const itemNames = trx.items.map((item) => item.name).join(' ');
       const totalRaw = String(trx.total);
       const totalPlain = formatPlainNumber(trx.total);
@@ -321,7 +353,7 @@ export function ReportView({
     return searchedTransactions.slice(start, start + pageSize);
   }, [searchedTransactions, safePage, pageSize]);
 
-  if (!userProfile || userProfile.role !== 'owner' || !userProfile.isActive) {
+  if (!isOwner) {
     return <OwnerAccessDenied featureName="Laporan Penjualan" userProfile={userProfile} />;
   }
 
@@ -526,7 +558,7 @@ export function ReportView({
               <span className="truncate text-xs text-[#6B7280]">{periodLabel}</span>
             </div>
 
-            <div className="mt-4 grid grid-cols-2 gap-3">
+            <div className={`mt-4 grid gap-3 ${hasTransfer ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-2'}`}>
               <div className="rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] p-3.5">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-[#374151]">
                   <Banknote className="h-4 w-4 text-[#111827]" />
@@ -552,6 +584,21 @@ export function ReportView({
                   {qrisCount} transaksi · {qrisSharePct}%
                 </div>
               </div>
+
+              {hasTransfer && (
+                <div className="rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] p-3.5">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#1D4ED8]">
+                    <Landmark className="h-4 w-4 text-[#1D4ED8]" />
+                    <span>Transfer</span>
+                  </div>
+                  <div className="mt-2 font-mono text-lg font-bold text-[#1D4ED8] tabular-nums">
+                    {formatRupiah(transferTotal)}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-[#1E40AF] tabular-nums">
+                    {transferCount} transaksi · {transferSharePct}%
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="mt-4">
@@ -566,12 +613,21 @@ export function ReportView({
                       className="h-full bg-[#0F766E] transition-all duration-300"
                       style={{ width: `${qrisSharePct}%` }}
                     />
+                    {hasTransfer && (
+                      <div
+                        className="h-full bg-[#1D4ED8] transition-all duration-300"
+                        style={{ width: `${transferSharePct}%` }}
+                      />
+                    )}
                   </>
                 ) : null}
               </div>
-              <div className="mt-2 flex items-center justify-between text-[11px] text-[#6B7280]">
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6B7280]">
                 <span className="tabular-nums">Cash {cashSharePct}%</span>
                 <span className="tabular-nums">QRIS {qrisSharePct}%</span>
+                {hasTransfer && (
+                  <span className="tabular-nums">Transfer {transferSharePct}%</span>
+                )}
               </div>
             </div>
           </div>
@@ -694,11 +750,19 @@ export function ReportView({
                   paginatedTransactions.map((trx) => (
                     <tr key={trx.id} className="align-top transition-colors hover:bg-[#F9FAFB]">
                       <td className="whitespace-nowrap px-4 py-3.5">
-                        <div className="flex items-center gap-1.5 font-mono text-xs font-bold text-[#111827] tabular-nums">
+                        <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs font-bold text-[#111827] tabular-nums">
                           <span>{trx.receiptNo}</span>
                           {trx.isBackdated && (
                             <span className="rounded border border-[#FCD34D] bg-[#FFFBEB] px-1.5 py-0.5 font-sans text-[10px] font-bold text-[#92400E]">
                               Backdate
+                            </span>
+                          )}
+                          {trx.updatedAt && (
+                            <span
+                              title={`Diedit ${formatDateTime(trx.updatedAt)}${trx.updatedBy ? ` oleh ${trx.updatedBy}` : ''}`}
+                              className="rounded border border-[#BFDBFE] bg-[#EFF6FF] px-1.5 py-0.5 font-sans text-[10px] font-semibold text-[#1D4ED8]"
+                            >
+                              Diedit
                             </span>
                           )}
                         </div>
@@ -719,23 +783,39 @@ export function ReportView({
                       <td className="whitespace-nowrap px-4 py-3.5 text-xs font-semibold">
                         <span
                           className={
-                            trx.paymentMethod === 'qris' ? 'text-[#0F766E]' : 'text-[#374151]'
+                            trx.paymentMethod === 'qris'
+                              ? 'text-[#0F766E]'
+                              : trx.paymentMethod === 'transfer'
+                                ? 'text-[#1D4ED8]'
+                                : 'text-[#374151]'
                           }
                         >
-                          {trx.paymentMethod === 'qris' ? 'QRIS' : 'Cash'}
+                          {formatPaymentMethodLabel(trx.paymentMethod)}
                         </span>
                       </td>
                       <td className="max-w-xs px-4 py-3.5">
                         <ul className="space-y-0.5 text-xs text-[#374151]">
-                          {trx.items.map((item) => (
+                          {trx.items.map((item, idx) => (
                             <li
-                              key={`${trx.id}-${item.menuId}-${item.name}`}
+                              key={`${trx.id}-${item.menuId}-${idx}`}
                               className="tabular-nums"
                             >
                               <span className="font-mono font-semibold text-[#111827]">
                                 {item.qty}×
                               </span>{' '}
                               {item.name}
+                              {item.priceOverride && (
+                                <span
+                                  title={
+                                    item.priceOverrideReason
+                                      ? `Harga manual: ${item.priceOverrideReason}`
+                                      : 'Harga diubah manual'
+                                  }
+                                  className="ml-1 inline-block rounded bg-[#FEF3C7] px-1 py-0.2 text-[9.5px] font-semibold text-[#92400E]"
+                                >
+                                  Manual
+                                </span>
+                              )}
                             </li>
                           ))}
                         </ul>
@@ -746,6 +826,8 @@ export function ReportView({
                       <td className="whitespace-nowrap px-4 py-3.5 text-right font-mono text-xs tabular-nums">
                         {trx.paymentMethod === 'qris' ? (
                           <span className="font-semibold text-[#0F766E]">Lunas (QRIS)</span>
+                        ) : trx.paymentMethod === 'transfer' ? (
+                          <span className="font-semibold text-[#1D4ED8]">Lunas (Transfer)</span>
                         ) : (
                           <div className="space-y-0.5">
                             <div className="text-[#4B5563]">{formatRupiah(trx.paid)}</div>
@@ -765,14 +847,28 @@ export function ReportView({
                             <Printer className="h-3.5 w-3.5" />
                             <span>Struk</span>
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setDeleteTarget(trx)}
-                            className="inline-flex min-h-[34px] min-w-[34px] items-center justify-center rounded-lg border border-[#E5E7EB] bg-white text-[#6B7280] hover:border-[#FECACA] hover:bg-[#FEF2F2] hover:text-[#B91C1C]"
-                            aria-label={`Hapus transaksi ${trx.receiptNo}`}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                          {isOwner && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setEditingTrx(trx)}
+                                className="inline-flex min-h-[34px] min-w-[34px] items-center justify-center rounded-lg border border-[#E5E7EB] bg-white text-[#6B7280] hover:border-[#99F6E4] hover:bg-[#F0FDFA] hover:text-[#0F766E]"
+                                aria-label={`Edit transaksi ${trx.receiptNo}`}
+                                title="Edit struk / transaksi (Owner)"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDeleteTarget(trx)}
+                                className="inline-flex min-h-[34px] min-w-[34px] items-center justify-center rounded-lg border border-[#E5E7EB] bg-white text-[#6B7280] hover:border-[#FECACA] hover:bg-[#FEF2F2] hover:text-[#B91C1C]"
+                                aria-label={`Hapus transaksi ${trx.receiptNo}`}
+                                title="Hapus transaksi (Owner)"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -821,6 +917,14 @@ export function ReportView({
                           Backdate
                         </span>
                       )}
+                      {trx.updatedAt && (
+                        <span
+                          title={`Diedit ${formatDateTime(trx.updatedAt)}${trx.updatedBy ? ` oleh ${trx.updatedBy}` : ''}`}
+                          className="rounded border border-[#BFDBFE] bg-[#EFF6FF] px-1.5 py-0.5 font-sans text-[10px] font-semibold text-[#1D4ED8]"
+                        >
+                          Diedit
+                        </span>
+                      )}
                     </div>
                     <div className="mt-0.5 text-[11px] text-[#6B7280] tabular-nums">
                       a.n.{' '}
@@ -832,10 +936,12 @@ export function ReportView({
                         className={
                           trx.paymentMethod === 'qris'
                             ? 'font-semibold text-[#0F766E]'
-                            : 'font-semibold text-[#374151]'
+                            : trx.paymentMethod === 'transfer'
+                              ? 'font-semibold text-[#1D4ED8]'
+                              : 'font-semibold text-[#374151]'
                         }
                       >
-                        {trx.paymentMethod === 'qris' ? 'QRIS' : 'Cash'}
+                        {formatPaymentMethodLabel(trx.paymentMethod)}
                       </span>
                       <span aria-hidden="true"> · </span>
                       {formatDateTime(trx.createdAt)}
@@ -852,14 +958,19 @@ export function ReportView({
                 </div>
 
                 <ul className="mt-3 space-y-1 border-t border-[#F3F4F6] pt-2.5 text-xs text-[#374151]">
-                  {trx.items.map((item) => (
+                  {trx.items.map((item, idx) => (
                     <li
-                      key={`${trx.id}-${item.menuId}-${item.name}`}
+                      key={`${trx.id}-${item.menuId}-${idx}`}
                       className="flex justify-between gap-2"
                     >
                       <span className="truncate">
                         <span className="font-mono font-semibold text-[#111827]">{item.qty}×</span>{' '}
                         {item.name}
+                        {item.priceOverride && (
+                          <span className="ml-1 rounded bg-[#FEF3C7] px-1 text-[9.5px] font-semibold text-[#92400E]">
+                            Manual
+                          </span>
+                        )}
                       </span>
                       <span className="shrink-0 font-mono text-[#6B7280] tabular-nums">
                         {formatRupiah(item.subtotal)}
@@ -871,6 +982,10 @@ export function ReportView({
                 <div className="mt-2.5 flex items-center justify-between border-t border-[#F3F4F6] pt-2.5 text-xs">
                   {trx.paymentMethod === 'qris' ? (
                     <span className="font-semibold text-[#0F766E]">Pembayaran Lunas via QRIS</span>
+                  ) : trx.paymentMethod === 'transfer' ? (
+                    <span className="font-semibold text-[#1D4ED8]">
+                      Pembayaran Lunas via Transfer
+                    </span>
                   ) : (
                     <>
                       <span className="text-[#6B7280] tabular-nums">
@@ -892,14 +1007,26 @@ export function ReportView({
                     <Printer className="h-3.5 w-3.5" />
                     <span>Cetak Ulang Struk</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setDeleteTarget(trx)}
-                    className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]"
-                    aria-label={`Hapus transaksi ${trx.receiptNo}`}
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
+                  {isOwner && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setEditingTrx(trx)}
+                        className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-[#99F6E4] bg-[#F0FDFA] text-[#0F766E]"
+                        aria-label={`Edit transaksi ${trx.receiptNo}`}
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(trx)}
+                        className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]"
+                        aria-label={`Hapus transaksi ${trx.receiptNo}`}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             ))
@@ -923,24 +1050,37 @@ export function ReportView({
           />
         </div>
 
-        {/* Delete Transaction Confirmation */}
-        <ConfirmDialog
-          open={Boolean(deleteTarget)}
-          title="Hapus Transaksi?"
-          description={
-            deleteTarget
-              ? `Transaksi ${deleteTarget.receiptNo} (a.n. ${deleteTarget.customerName || 'Umum'}) senilai ${formatRupiah(deleteTarget.total)} akan dihapus permanen dari riwayat dan laporan.`
-              : ''
-          }
-          confirmLabel="Hapus Transaksi"
-          cancelLabel="Batal"
-          destructive
-          onConfirm={() => {
-            if (deleteTarget) onDeleteTransaction(deleteTarget.id);
-            setDeleteTarget(null);
-          }}
-          onCancel={() => setDeleteTarget(null)}
-        />
+        {/* Owner-Only Edit Struk / Transaksi Modal */}
+        {isOwner && (
+          <EditTransactionModal
+            transaction={editingTrx}
+            menuItems={menuItems}
+            userProfile={userProfile}
+            onSave={onUpdateTransaction}
+            onClose={() => setEditingTrx(null)}
+          />
+        )}
+
+        {/* Owner-Only Delete Transaction Confirmation */}
+        {isOwner && (
+          <ConfirmDialog
+            open={Boolean(deleteTarget)}
+            title="Hapus Transaksi?"
+            description={
+              deleteTarget
+                ? `Transaksi ${deleteTarget.receiptNo} (a.n. ${deleteTarget.customerName || 'Umum'}) senilai ${formatRupiah(deleteTarget.total)} akan dihapus permanen dari riwayat dan laporan.`
+                : ''
+            }
+            confirmLabel="Hapus Transaksi"
+            cancelLabel="Batal"
+            destructive
+            onConfirm={() => {
+              if (deleteTarget) onDeleteTransaction(deleteTarget.id);
+              setDeleteTarget(null);
+            }}
+            onCancel={() => setDeleteTarget(null)}
+          />
+        )}
       </div>
 
       {/* Dedicated A4 Print View — visible ONLY during report printing */}
@@ -964,7 +1104,7 @@ export function ReportView({
         </div>
 
         {/* Summary Grid */}
-        <div className="avoid-break mt-4 grid grid-cols-4 gap-3">
+        <div className={`avoid-break mt-4 grid gap-3 ${hasTransfer ? 'grid-cols-5' : 'grid-cols-4'}`}>
           <div className="rounded border border-[#D1D5DB] p-3">
             <div className="text-[10px] font-semibold uppercase text-[#4B5563]">Total Omzet</div>
             <div className="mt-1 font-mono text-base font-bold text-black tabular-nums">
@@ -995,6 +1135,16 @@ export function ReportView({
               {formatRupiah(qrisTotal)}
             </div>
           </div>
+          {hasTransfer && (
+            <div className="rounded border border-[#D1D5DB] p-3">
+              <div className="text-[10px] font-semibold uppercase text-[#4B5563]">
+                Transfer ({transferCount} trx)
+              </div>
+              <div className="mt-1 font-mono text-sm font-bold text-black tabular-nums">
+                {formatRupiah(transferTotal)}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Top 5 Menu Summary */}
@@ -1083,11 +1233,11 @@ export function ReportView({
                       )}
                     </td>
                     <td className="border border-[#D1D5DB] px-2 py-1.5 font-semibold whitespace-nowrap">
-                      {trx.paymentMethod === 'qris' ? 'QRIS' : 'Cash'}
+                      {formatPaymentMethodLabel(trx.paymentMethod)}
                     </td>
                     <td className="border border-[#D1D5DB] px-2 py-1.5">
-                      {trx.items.map((item) => (
-                        <div key={`${trx.id}-p-${item.menuId}-${item.name}`}>
+                      {trx.items.map((item, idx) => (
+                        <div key={`${trx.id}-p-${item.menuId}-${idx}`}>
                           {item.qty}× {item.name}
                         </div>
                       ))}
@@ -1098,6 +1248,8 @@ export function ReportView({
                     <td className="border border-[#D1D5DB] px-2 py-1.5 text-right font-mono whitespace-nowrap tabular-nums">
                       {trx.paymentMethod === 'qris' ? (
                         <span>Lunas (QRIS)</span>
+                      ) : trx.paymentMethod === 'transfer' ? (
+                        <span>Lunas (Transfer)</span>
                       ) : (
                         <>
                           <div>{formatRupiah(trx.paid)}</div>

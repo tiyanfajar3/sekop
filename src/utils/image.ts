@@ -95,3 +95,92 @@ export async function compressImageFileToDataUrl(file: File): Promise<string> {
   }
   return compressed;
 }
+
+const SELFIE_TARGET_MAX_DATA_URL_LENGTH = 220_000; // ~165 KB binary, lightweight inside Firestore docs
+
+/**
+ * Compresses a front-camera selfie File into a small JPEG Data URL so attendance
+ * submissions stay fast and lightweight inside Firestore.
+ */
+export async function compressSelfieFileToDataUrl(file: File): Promise<string> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('File selfie harus berupa gambar (JPG, PNG, WebP).');
+  }
+  if (file.size > MAX_SOURCE_BYTES) {
+    throw new Error('Ukuran foto terlalu besar (maksimal 8 MB).');
+  }
+
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Gagal membaca foto selfie.'));
+      }
+    };
+    reader.onerror = () => reject(new Error('Gagal membaca foto selfie.'));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await loadImageElement(rawDataUrl);
+
+  const attempts: Array<{ maxDim: number; quality: number }> = [
+    { maxDim: 520, quality: 0.68 },
+    { maxDim: 440, quality: 0.6 },
+    { maxDim: 380, quality: 0.54 },
+    { maxDim: 320, quality: 0.48 },
+  ];
+
+  let compressed = rawDataUrl;
+  for (const attempt of attempts) {
+    compressed = renderResizedJpeg(img, attempt.maxDim, attempt.quality);
+    if (compressed.length <= SELFIE_TARGET_MAX_DATA_URL_LENGTH) {
+      return compressed;
+    }
+  }
+
+  if (compressed.length > 380_000) {
+    throw new Error('Foto selfie terlalu besar. Coba ambil ulang dengan pencahayaan lebih merata.');
+  }
+  return compressed;
+}
+
+/**
+ * Captures a mirrored frame from an active front-camera <video> element and
+ * compresses it into a lightweight JPEG Data URL.
+ */
+export function captureSelfieFromVideo(video: HTMLVideoElement): string {
+  const srcW = video.videoWidth || 640;
+  const srcH = video.videoHeight || 480;
+  const attempts: Array<{ maxDim: number; quality: number }> = [
+    { maxDim: 520, quality: 0.68 },
+    { maxDim: 420, quality: 0.58 },
+    { maxDim: 340, quality: 0.5 },
+  ];
+
+  let lastDataUrl = '';
+  for (const attempt of attempts) {
+    const scale = Math.min(1, attempt.maxDim / Math.max(srcW, srcH));
+    const width = Math.max(1, Math.round(srcW * scale));
+    const height = Math.max(1, Math.round(srcH * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Canvas kamera tidak tersedia di browser ini.');
+    }
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, width, height);
+    ctx.translate(width, 0);
+    ctx.scale(-1, 1);
+    ctx.drawImage(video, 0, 0, width, height);
+    lastDataUrl = canvas.toDataURL('image/jpeg', attempt.quality);
+    if (lastDataUrl.length <= SELFIE_TARGET_MAX_DATA_URL_LENGTH) {
+      return lastDataUrl;
+    }
+  }
+  return lastDataUrl;
+}
+

@@ -89,3 +89,16 @@ export function formatFullDateId(dateInput: string): string {
     year: 'numeric',
   });
 }
+
+export function formatPaymentMethodLabel(method: 'cash' | 'qris' | 'transfer'): string {
+  if (method === 'qris') return 'QRIS';
+  if (method === 'transfer') return 'Transfer';
+  return 'Cash';
+}
+
+export function formatPaymentMethodLong(method: 'cash' | 'qris' | 'transfer'): string {
+  if (method === 'qris') return 'QRIS';
+  if (method === 'transfer') return 'Transfer';
+  return 'Cash (Tunai)';
+}
+
