@@ -85,10 +85,14 @@ export interface TransactionItem {
   name: string;
   category: string;
   price: number;
+  unitPrice?: number;
+  originalPrice?: number;
+  masterPrice?: number;
   qty: number;
   subtotal: number;
   fee?: number;
   priceOverride?: boolean;
+  priceOverridden?: boolean;
   priceOverrideReason?: string | null;
 }
 
@@ -295,6 +299,7 @@ export type AuditAction =
   | 'auth.logout'
   | 'transaction.create'
   | 'transaction.update'
+  | 'transaction_price_overridden'
   | 'transaction.delete'
   | 'menu.create'
   | 'menu.update'

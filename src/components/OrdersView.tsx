@@ -965,22 +965,56 @@ export function OrdersView({
               <div>
                 <h3 className="mb-2 text-xs font-semibold text-[#374151]">Daftar Item</h3>
                 <ul className="divide-y divide-[#F3F4F6] rounded-xl border border-[#E5E7EB] bg-white">
-                  {detailTarget.items.map((item) => (
-                    <li
-                      key={`${detailTarget.id}-d-${item.menuId}-${item.name}`}
-                      className="flex items-center justify-between gap-3 px-3.5 py-2.5"
-                    >
-                      <div className="min-w-0">
-                        <div className="truncate font-semibold text-[#111827]">{item.name}</div>
-                        <div className="font-mono text-[11px] text-[#6B7280] tabular-nums">
-                          {item.qty} × {formatRupiah(item.price)}
+                  {detailTarget.items.map((item, idx) => {
+                    const isOverridden = Boolean(item.priceOverridden || item.priceOverride);
+                    const effectiveUnitPrice =
+                      typeof item.unitPrice === 'number' && Number.isFinite(item.unitPrice)
+                        ? item.unitPrice
+                        : item.price;
+                    const masterPrice =
+                      typeof item.masterPrice === 'number' && Number.isFinite(item.masterPrice)
+                        ? item.masterPrice
+                        : typeof item.originalPrice === 'number' && Number.isFinite(item.originalPrice)
+                          ? item.originalPrice
+                          : null;
+                    return (
+                      <li
+                        key={`${detailTarget.id}-d-${item.menuId}-${idx}`}
+                        className="flex items-start justify-between gap-3 px-3.5 py-2.5"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="truncate font-semibold text-[#111827]">
+                              {item.name}
+                            </span>
+                            {isOverridden && (
+                              <span className="rounded border border-[#F59E0B]/50 bg-[#FEF3C7] px-1.5 py-0.5 text-[9.5px] font-bold text-[#92400E]">
+                                Harga Disesuaikan (HPP)
+                              </span>
+                            )}
+                          </div>
+                          <div className="font-mono text-[11px] text-[#6B7280] tabular-nums">
+                            {item.qty} × {formatRupiah(effectiveUnitPrice)}
+                            {isOverridden &&
+                              masterPrice !== null &&
+                              masterPrice !== effectiveUnitPrice && (
+                                <span className="ml-1.5 text-[10px] text-[#9CA3AF] line-through">
+                                  Master {formatRupiah(masterPrice)}
+                                </span>
+                              )}
+                          </div>
+                          {isOverridden && item.priceOverrideReason?.trim() && (
+                            <div className="mt-0.5 text-[10.5px] text-[#92400E]">
+                              Catatan: {item.priceOverrideReason.trim()}
+                            </div>
+                          )}
                         </div>
-                      </div>
-                      <div className="shrink-0 font-mono font-bold text-[#111827] tabular-nums">
-                        {formatRupiah(item.subtotal)}
-                      </div>
-                    </li>
-                  ))}
+                        <div className="shrink-0 font-mono font-bold text-[#111827] tabular-nums">
+                          {formatRupiah(item.subtotal)}
+                        </div>
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
 

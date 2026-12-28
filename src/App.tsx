@@ -931,6 +931,7 @@ export default function App() {
     if (!ensureOwnerWritable()) {
       throw new Error('Aksi ini hanya dapat dilakukan oleh akun Owner.');
     }
+    const previousTrx = transactions.find((t) => t.id === updated.id) ?? null;
     const { updatedAt, updatedBy } = await updateTransactionDoc(updated, userProfile);
     const savedTransaction: Transaction = {
       ...updated,
@@ -947,6 +948,58 @@ export default function App() {
         ? { ...curr, transaction: savedTransaction }
         : curr
     );
+
+    const prevItems = previousTrx?.items ?? [];
+    for (let idx = 0; idx < savedTransaction.items.length; idx += 1) {
+      const item = savedTransaction.items[idx];
+      const isOverridden = Boolean(item.priceOverridden || item.priceOverride);
+      if (!isOverridden) continue;
+
+      const prevMatch =
+        prevItems[idx] && prevItems[idx].menuId === item.menuId
+          ? prevItems[idx]
+          : prevItems.find((p) => p.menuId === item.menuId);
+      const nextUnitPrice =
+        typeof item.unitPrice === 'number' && Number.isFinite(item.unitPrice)
+          ? item.unitPrice
+          : item.price;
+      const prevUnitPrice = prevMatch
+        ? typeof prevMatch.unitPrice === 'number' && Number.isFinite(prevMatch.unitPrice)
+          ? prevMatch.unitPrice
+          : prevMatch.price
+        : null;
+      const prevWasOverridden = Boolean(
+        prevMatch?.priceOverridden || prevMatch?.priceOverride
+      );
+      const nextReason = (item.priceOverrideReason ?? '').trim();
+      const prevReason = (prevMatch?.priceOverrideReason ?? '').trim();
+
+      const overrideChanged =
+        !prevWasOverridden ||
+        prevUnitPrice !== nextUnitPrice ||
+        prevReason !== nextReason;
+
+      if (overrideChanged) {
+        const masterPrice =
+          typeof item.masterPrice === 'number' && Number.isFinite(item.masterPrice)
+            ? item.masterPrice
+            : typeof item.originalPrice === 'number' && Number.isFinite(item.originalPrice)
+              ? item.originalPrice
+              : nextUnitPrice;
+        const reasonText = nextReason ? ` · Alasan: ${nextReason}` : '';
+        const summary = `No. ${savedTransaction.receiptNo} · Item "${item.name}": master Rp ${Math.round(masterPrice).toLocaleString('id-ID')} → struk Rp ${Math.round(nextUnitPrice).toLocaleString('id-ID')}${reasonText}`.slice(
+          0,
+          400
+        );
+        void logAuditEvent(userProfile, {
+          action: 'transaction_price_overridden',
+          targetType: 'transactions',
+          targetId: savedTransaction.id,
+          summary,
+        });
+      }
+    }
+
     void logAuditEvent(userProfile, {
       action: 'transaction.update',
       targetType: 'transactions',

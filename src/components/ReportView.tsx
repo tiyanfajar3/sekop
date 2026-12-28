@@ -804,16 +804,22 @@ export function ReportView({
                                 {item.qty}×
                               </span>{' '}
                               {item.name}
-                              {item.priceOverride && (
+                              {(item.priceOverridden || item.priceOverride) && (
                                 <span
-                                  title={
-                                    item.priceOverrideReason
-                                      ? `Harga manual: ${item.priceOverrideReason}`
-                                      : 'Harga diubah manual'
-                                  }
-                                  className="ml-1 inline-block rounded bg-[#FEF3C7] px-1 py-0.2 text-[9.5px] font-semibold text-[#92400E]"
+                                  title={(() => {
+                                    const master = item.masterPrice ?? item.originalPrice;
+                                    const unit = item.unitPrice ?? item.price;
+                                    const priceNote =
+                                      typeof master === 'number'
+                                        ? `Master Rp ${master.toLocaleString('id-ID')} → Struk Rp ${unit.toLocaleString('id-ID')}`
+                                        : 'Harga disesuaikan di struk';
+                                    return item.priceOverrideReason
+                                      ? `${priceNote} · ${item.priceOverrideReason}`
+                                      : priceNote;
+                                  })()}
+                                  className="ml-1 inline-block rounded border border-[#F59E0B]/40 bg-[#FEF3C7] px-1.5 py-0.5 text-[9.5px] font-bold text-[#92400E]"
                                 >
-                                  Manual
+                                  Harga Disesuaikan (HPP)
                                 </span>
                               )}
                             </li>
@@ -966,9 +972,9 @@ export function ReportView({
                       <span className="truncate">
                         <span className="font-mono font-semibold text-[#111827]">{item.qty}×</span>{' '}
                         {item.name}
-                        {item.priceOverride && (
-                          <span className="ml-1 rounded bg-[#FEF3C7] px-1 text-[9.5px] font-semibold text-[#92400E]">
-                            Manual
+                        {(item.priceOverridden || item.priceOverride) && (
+                          <span className="ml-1 rounded border border-[#F59E0B]/40 bg-[#FEF3C7] px-1.5 py-0.5 text-[9.5px] font-bold text-[#92400E]">
+                            Harga Disesuaikan (HPP)
                           </span>
                         )}
                       </span>

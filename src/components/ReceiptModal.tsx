@@ -175,23 +175,57 @@ function ReceiptPaper({
 
       {/* Line items */}
       <div className="space-y-1.5">
-        {transaction.items.map((item) => (
-          <div key={`${item.menuId}-${item.name}`} className="receipt-item-block">
-            <div className="font-bold">{item.name}</div>
-            <div
-              className={`mt-0.5 flex items-center justify-between gap-2 text-[10px] ${
-                isPrintArea ? 'text-black' : 'text-[#374151]'
-              }`}
-            >
-              <span className="tabular-nums">
-                {item.qty} × {formatRupiah(item.price)}
-              </span>
-              <span className="shrink-0 font-bold tabular-nums">
-                {formatRupiah(item.subtotal)}
-              </span>
+        {transaction.items.map((item, idx) => {
+          const isOverridden = Boolean(item.priceOverridden || item.priceOverride);
+          const effectiveUnitPrice =
+            typeof item.unitPrice === 'number' && Number.isFinite(item.unitPrice)
+              ? item.unitPrice
+              : item.price;
+          const masterPrice =
+            typeof item.masterPrice === 'number' && Number.isFinite(item.masterPrice)
+              ? item.masterPrice
+              : typeof item.originalPrice === 'number' && Number.isFinite(item.originalPrice)
+                ? item.originalPrice
+                : null;
+          return (
+            <div key={`${item.menuId}-${item.name}-${idx}`} className="receipt-item-block">
+              <div className="flex flex-wrap items-center gap-1 font-bold">
+                <span>{item.name}</span>
+                {isOverridden && (
+                  <span
+                    className={
+                      isPrintArea
+                        ? 'text-[8.5px] font-semibold text-black'
+                        : 'rounded border border-[#F59E0B]/50 bg-[#FEF3C7] px-1 py-0.5 font-sans text-[8.5px] font-bold text-[#92400E]'
+                    }
+                  >
+                    {isPrintArea ? '(Harga Disesuaikan/HPP)' : 'Harga Disesuaikan (HPP)'}
+                  </span>
+                )}
+              </div>
+              <div
+                className={`mt-0.5 flex items-center justify-between gap-2 text-[10px] ${
+                  isPrintArea ? 'text-black' : 'text-[#374151]'
+                }`}
+              >
+                <span className="tabular-nums">
+                  {item.qty} × {formatRupiah(effectiveUnitPrice)}
+                  {isOverridden &&
+                    !isPrintArea &&
+                    masterPrice !== null &&
+                    masterPrice !== effectiveUnitPrice && (
+                      <span className="ml-1 text-[9px] text-[#6B7280] line-through">
+                        {formatRupiah(masterPrice)}
+                      </span>
+                    )}
+                </span>
+                <span className="shrink-0 font-bold tabular-nums">
+                  {formatRupiah(item.subtotal)}
+                </span>
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       <div

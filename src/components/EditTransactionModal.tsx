@@ -41,6 +41,7 @@ interface EditTransactionModalProps {
 interface EditableItemRow extends TransactionItem {
   rowKey: string;
   basePrice: number;
+  originalSnapshotPrice: number;
   inCatalog: boolean;
   priceOverride: boolean;
   priceOverrideReason: string;
@@ -182,15 +183,35 @@ export function EditTransactionModal({
         const master = catalogById.get(item.menuId);
         const masterFee = master ? getSafeFee(master.fee) : 0;
         const itemFee = getSafeFee(item.fee) || masterFee;
-        const officialPrice = master ? master.price : item.price;
-        const hadOverride = Boolean(item.priceOverride);
+        const itemUnitPrice =
+          typeof item.unitPrice === 'number' && Number.isFinite(item.unitPrice)
+            ? item.unitPrice
+            : item.price;
+        const officialPrice = master
+          ? master.price
+          : typeof item.masterPrice === 'number' && Number.isFinite(item.masterPrice)
+            ? item.masterPrice
+            : typeof item.originalPrice === 'number' && Number.isFinite(item.originalPrice)
+              ? item.originalPrice
+              : itemUnitPrice;
+        const originalSnapshotPrice =
+          typeof item.originalPrice === 'number' && Number.isFinite(item.originalPrice)
+            ? item.originalPrice
+            : typeof item.masterPrice === 'number' && Number.isFinite(item.masterPrice)
+              ? item.masterPrice
+              : officialPrice;
+        const hadOverride = Boolean(item.priceOverridden || item.priceOverride);
         return {
           ...item,
+          price: itemUnitPrice,
+          unitPrice: itemUnitPrice,
           fee: itemFee > 0 ? itemFee : undefined,
           rowKey: `${transaction.id}-${item.menuId}-${idx}`,
           basePrice: officialPrice,
+          originalSnapshotPrice,
           inCatalog: Boolean(master),
           priceOverride: hadOverride,
+          priceOverridden: hadOverride,
           priceOverrideReason:
             typeof item.priceOverrideReason === 'string'
               ? item.priceOverrideReason
@@ -274,11 +295,16 @@ export function EditTransactionModal({
             name: menu.name,
             category: menu.category,
             price: menu.price,
+            unitPrice: menu.price,
             basePrice: menu.price,
+            originalSnapshotPrice: menu.price,
+            originalPrice: menu.price,
+            masterPrice: menu.price,
             subtotal: row.qty * menu.price,
             fee: menuFee > 0 ? menuFee : undefined,
             inCatalog: true,
             priceOverride: false,
+            priceOverridden: false,
             priceOverrideReason: '',
           };
         })
@@ -308,12 +334,17 @@ export function EditTransactionModal({
             name: menu.name,
             category: menu.category,
             price: menu.price,
+            unitPrice: menu.price,
             basePrice: menu.price,
+            originalSnapshotPrice: menu.price,
+            originalPrice: menu.price,
+            masterPrice: menu.price,
             qty: 1,
             subtotal: menu.price,
             fee: menuFee > 0 ? menuFee : undefined,
             inCatalog: true,
             priceOverride: false,
+            priceOverridden: false,
             priceOverrideReason: '',
           },
         ];
@@ -344,14 +375,17 @@ export function EditTransactionModal({
           return {
             ...row,
             price: row.basePrice,
+            unitPrice: row.basePrice,
             subtotal: row.qty * row.basePrice,
             priceOverride: false,
+            priceOverridden: false,
             priceOverrideReason: '',
           };
         }
         return {
           ...row,
           priceOverride: true,
+          priceOverridden: true,
         };
       })
     );
@@ -363,7 +397,12 @@ export function EditTransactionModal({
     setItems((prev) =>
       prev.map((row) =>
         row.rowKey === rowKey
-          ? { ...row, price: safePrice, subtotal: row.qty * safePrice }
+          ? {
+              ...row,
+              price: safePrice,
+              unitPrice: safePrice,
+              subtotal: row.qty * safePrice,
+            }
           : row
       )
     );
@@ -386,8 +425,10 @@ export function EditTransactionModal({
           ? {
               ...row,
               price: row.basePrice,
+              unitPrice: row.basePrice,
               subtotal: row.qty * row.basePrice,
               priceOverride: false,
+              priceOverridden: false,
               priceOverrideReason: '',
             }
           : row
@@ -438,20 +479,32 @@ export function EditTransactionModal({
       }
 
       const itemFee = getSafeFee(row.fee);
+      const roundedPrice = Math.round(row.price);
+      const roundedQty = Math.floor(row.qty);
+      const masterSnapshot = Math.round(row.basePrice);
+      const originalSnapshot = Math.round(row.originalSnapshotPrice);
+      const isOverridden = Boolean(row.priceOverride);
       const cleanItem: TransactionItem = {
         menuId: row.menuId,
         name: trimmedName,
         category: row.category || 'Umum',
-        price: Math.round(row.price),
-        qty: Math.floor(row.qty),
-        subtotal: Math.round(row.price) * Math.floor(row.qty),
+        price: roundedPrice,
+        unitPrice: roundedPrice,
+        originalPrice: originalSnapshot,
+        masterPrice: masterSnapshot,
+        qty: roundedQty,
+        subtotal: roundedPrice * roundedQty,
         ...(itemFee > 0 ? { fee: itemFee } : {}),
-        ...(row.priceOverride
+        ...(isOverridden
           ? {
               priceOverride: true,
+              priceOverridden: true,
               priceOverrideReason: row.priceOverrideReason.trim(),
             }
-          : {}),
+          : {
+              priceOverride: false,
+              priceOverridden: false,
+            }),
       };
       sanitizedItems.push(cleanItem);
     }
@@ -542,7 +595,7 @@ export function EditTransactionModal({
               Edit Struk / Transaksi
             </h2>
             <p className="mt-0.5 text-xs text-[#6B7280]">
-              Khusus Owner · Item mengacu ke master menu resmi &amp; harga terkunci default
+              Khusus Owner · Perubahan harga manual hanya berlaku di struk ini &amp; tidak mengubah master menu katalog
             </p>
           </div>
           <button
@@ -825,7 +878,7 @@ export function EditTransactionModal({
                           )}
                           {item.priceOverride && (
                             <span className="rounded border border-[#F59E0B]/50 bg-[#FEF3C7] px-1.5 py-0.5 text-[9.5px] font-bold text-[#92400E]">
-                              Harga Manual
+                              Harga Disesuaikan (HPP)
                             </span>
                           )}
                         </div>
@@ -1003,6 +1056,11 @@ export function EditTransactionModal({
                           placeholder="Contoh: diskon owner, promo khusus, koreksi nota"
                           className="min-h-[36px] w-full rounded-lg border border-[#F59E0B]/70 bg-white px-2.5 text-xs font-medium text-[#111827] placeholder:text-[#9CA3AF] focus:border-[#D97706] focus:ring-2 focus:ring-[#D97706]/20 focus:outline-none"
                         />
+                        <p className="mt-1 text-[10.5px] text-[#92400E]">
+                          Harga master katalog tetap{' '}
+                          <strong className="font-mono">{formatRupiah(item.basePrice)}</strong>{' '}
+                          (hanya struk ini yang berubah).
+                        </p>
                       </div>
                     )}
                   </div>

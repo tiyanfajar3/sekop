@@ -30,9 +30,14 @@ export function formatReceiptText(transaction: Transaction): string {
   lines.push(DIVIDER);
 
   for (const item of transaction.items) {
-    lines.push(item.name);
+    const isOverridden = Boolean(item.priceOverridden || item.priceOverride);
+    const effectiveUnitPrice =
+      typeof item.unitPrice === 'number' && Number.isFinite(item.unitPrice)
+        ? item.unitPrice
+        : item.price;
+    lines.push(isOverridden ? `${item.name} [Harga Disesuaikan (HPP)]` : item.name);
     lines.push(
-      `${item.qty} x ${formatRupiah(item.price)} = ${formatRupiah(item.subtotal)}`
+      `${item.qty} x ${formatRupiah(effectiveUnitPrice)} = ${formatRupiah(item.subtotal)}`
     );
   }
 

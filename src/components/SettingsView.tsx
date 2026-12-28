@@ -70,6 +70,7 @@ const ACTION_LABELS: Record<AuditAction, { label: string; group: string; badge: 
   'auth.logout': { label: 'Logout', group: 'Autentikasi', badge: 'bg-[#F3F4F6] text-[#4B5563]' },
   'transaction.create': { label: 'Buat Transaksi', group: 'Transaksi POS', badge: 'bg-[#F0FDFA] text-[#0F766E]' },
   'transaction.update': { label: 'Edit Struk', group: 'Transaksi POS', badge: 'bg-[#FFFBEB] text-[#B45309]' },
+  transaction_price_overridden: { label: 'Ubah Harga Struk', group: 'Transaksi POS', badge: 'bg-[#FFFBEB] text-[#92400E]' },
   'transaction.delete': { label: 'Hapus Transaksi', group: 'Transaksi POS', badge: 'bg-[#FEF2F2] text-[#B91C1C]' },
   'menu.create': { label: 'Tambah Menu', group: 'Menu & Kategori', badge: 'bg-[#EFF6FF] text-[#1D4ED8]' },
   'menu.update': { label: 'Edit Menu', group: 'Menu & Kategori', badge: 'bg-[#EFF6FF] text-[#1D4ED8]' },
