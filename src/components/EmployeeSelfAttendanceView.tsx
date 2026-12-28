@@ -48,6 +48,10 @@ interface EmployeeSelfAttendanceViewProps {
   wageSettings: EmployeeWageSettings;
   mySubmissions: AttendanceSubmission[];
   onSubmitAttendance: (submission: AttendanceSubmission) => Promise<void>;
+  onResubmitAttendance: (
+    existing: AttendanceSubmission,
+    nextSubmission: AttendanceSubmission
+  ) => Promise<void>;
 }
 
 function getCurrentMonthValue(): string {
@@ -76,6 +80,7 @@ export function EmployeeSelfAttendanceView({
   wageSettings,
   mySubmissions,
   onSubmitAttendance,
+  onResubmitAttendance,
 }: EmployeeSelfAttendanceViewProps) {
   const [now, setNow] = useState<Date>(() => new Date());
   const [selfieDataUrl, setSelfieDataUrl] = useState<string | null>(null);
@@ -86,6 +91,7 @@ export function EmployeeSelfAttendanceView({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [liveCameraOpen, setLiveCameraOpen] = useState(false);
   const [supportsLiveCamera, setSupportsLiveCamera] = useState(false);
+  const [isResubmitting, setIsResubmitting] = useState(false);
 
   // Personal wage recap filter state (NO employee selector — strictly locked to current kasir)
   const [dateFilterMode, setDateFilterMode] = useState<DateFilterMode>('month');
@@ -258,16 +264,42 @@ export function EmployeeSelfAttendanceView({
     }
   };
 
+  const isRejectedToday = todaySubmission?.status === 'rejected';
+  const showSubmissionForm = !todaySubmission || (isRejectedToday && isResubmitting);
+  const nextAttemptNumber = isRejectedToday
+    ? (typeof todaySubmission.attemptCount === 'number' && todaySubmission.attemptCount >= 1
+        ? todaySubmission.attemptCount
+        : 1) + 1
+    : 1;
+
   const canPressSubmit =
-    !todaySubmission &&
+    showSubmissionForm &&
     windowEval.canSubmitNow &&
     Boolean(selfieDataUrl) &&
     !submitting &&
     !compressing;
 
+  const handleStartResubmit = () => {
+    setIsResubmitting(true);
+    setSelfieDataUrl(null);
+    setCameraError(null);
+    setSubmitError(null);
+    setEmployeeNote('');
+    stopLiveCamera();
+  };
+
+  const handleCancelResubmit = () => {
+    setIsResubmitting(false);
+    setSelfieDataUrl(null);
+    setCameraError(null);
+    setSubmitError(null);
+    setEmployeeNote('');
+    stopLiveCamera();
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (todaySubmission) {
+    if (todaySubmission && !(isRejectedToday && isResubmitting)) {
       setSubmitError('Anda sudah mengirim pengajuan absen untuk hari ini.');
       return;
     }
@@ -282,7 +314,7 @@ export function EmployeeSelfAttendanceView({
       return;
     }
 
-    const freshDateKey = getTodayLocalDateKey(freshNow);
+    const freshDateKey = todaySubmission?.date || getTodayLocalDateKey(freshNow);
     const payload: AttendanceSubmission = {
       id: buildAttendanceSubmissionId(freshDateKey, userProfile.uid),
       date: freshDateKey,
@@ -309,7 +341,12 @@ export function EmployeeSelfAttendanceView({
     setSubmitting(true);
     setSubmitError(null);
     try {
-      await onSubmitAttendance(payload);
+      if (isRejectedToday && isResubmitting && todaySubmission) {
+        await onResubmitAttendance(todaySubmission, payload);
+        setIsResubmitting(false);
+      } else {
+        await onSubmitAttendance(payload);
+      }
       setSelfieDataUrl(null);
       setEmployeeNote('');
       stopLiveCamera();
@@ -343,26 +380,61 @@ export function EmployeeSelfAttendanceView({
       );
     }
     if (sub.status === 'rejected') {
+      const attemptNum =
+        typeof sub.attemptCount === 'number' && sub.attemptCount >= 1
+          ? sub.attemptCount
+          : 1;
       return (
-        <div className="flex items-start gap-2.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-3.5 text-xs text-[#B91C1C]">
-          <XCircle className="mt-0.5 h-4 w-4 shrink-0" />
-          <div>
-            <p className="font-bold">Pengajuan Absen Ditolak</p>
-            <p className="mt-0.5">
-              Dikirim pukul {formatDateTime(sub.submittedAt)}. Hubungi Owner bila perlu klarifikasi.
-            </p>
-            {sub.ownerNote && (
-              <p className="mt-1 font-medium">Alasan Owner: {sub.ownerNote}</p>
-            )}
+        <div className="flex flex-col gap-3 rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-3.5 text-xs text-[#B91C1C] sm:flex-row sm:items-start sm:justify-between">
+          <div className="flex items-start gap-2.5">
+            <XCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <p className="font-bold">Pengajuan Absen Ditolak</p>
+                {attemptNum > 1 && (
+                  <span className="rounded bg-white/80 px-1.5 py-0.5 text-[10px] font-bold text-[#991B1B]">
+                    Percobaan ke-{attemptNum}
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5">
+                Dikirim pukul {formatDateTime(sub.submittedAt)}. Silakan perbaiki foto selfie atau catatan lalu ajukan ulang.
+              </p>
+              {sub.ownerNote && (
+                <p className="mt-1.5 rounded-lg border border-[#FCA5A5]/60 bg-white/70 px-2.5 py-1.5 font-semibold text-[#991B1B]">
+                  Alasan Owner: {sub.ownerNote}
+                </p>
+              )}
+            </div>
           </div>
+
+          <button
+            type="button"
+            onClick={handleStartResubmit}
+            className="inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#B91C1C] px-3.5 text-xs font-bold text-white transition-colors hover:bg-[#991B1B] active:scale-[0.98]"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span>Ajukan Ulang Absen</span>
+          </button>
         </div>
       );
     }
+    const pendingAttempt =
+      typeof sub.attemptCount === 'number' && sub.attemptCount >= 1
+        ? sub.attemptCount
+        : 1;
     return (
       <div className="flex items-start gap-2.5 rounded-xl border border-[#FDE68A] bg-[#FEF3C7] p-3.5 text-xs text-[#92400E]">
         <Clock className="mt-0.5 h-4 w-4 shrink-0" />
         <div>
-          <p className="font-bold">Menunggu Konfirmasi Owner (Pending)</p>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <p className="font-bold">Menunggu Konfirmasi Owner (Pending)</p>
+            {pendingAttempt > 1 && (
+              <span className="rounded bg-white/80 px-1.5 py-0.5 text-[10px] font-bold text-[#92400E]">
+                Percobaan ke-{pendingAttempt}
+              </span>
+            )}
+          </div>
           <p className="mt-0.5">
             Absen selfie sudah terkirim pukul {formatDateTime(sub.submittedAt)}. Setelah disetujui Owner, upah harian akan masuk ke rekap.
           </p>
@@ -472,8 +544,8 @@ export function EmployeeSelfAttendanceView({
           </div>
         )}
 
-        {/* If already submitted today, lock form & display status */}
-        {todaySubmission ? (
+        {/* If already submitted today (and not actively resubmitting a rejected entry), display status */}
+        {!showSubmissionForm && todaySubmission ? (
           <div className="mt-5 space-y-4">
             {renderStatusBanner(todaySubmission)}
 
@@ -484,7 +556,14 @@ export function EmployeeSelfAttendanceView({
                 className="h-36 w-36 rounded-xl border border-[#D1D5DB] object-cover"
               />
               <div className="space-y-1 text-xs text-[#374151]">
-                <p className="font-bold text-[#111827]">Bukti Selfie Hari Ini</p>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <p className="font-bold text-[#111827]">Bukti Selfie Hari Ini</p>
+                  {(todaySubmission.attemptCount ?? 1) > 1 && (
+                    <span className="rounded bg-[#F0FDFA] px-1.5 py-0.5 text-[10px] font-bold text-[#0F766E]">
+                      Percobaan ke-{todaySubmission.attemptCount}
+                    </span>
+                  )}
+                </div>
                 <p>Tanggal: {formatFullDateId(todaySubmission.date)}</p>
                 <p>Waktu kirim: {formatDateTime(todaySubmission.submittedAt)}</p>
                 {todaySubmission.isLate && (
@@ -500,6 +579,28 @@ export function EmployeeSelfAttendanceView({
           </div>
         ) : (
           <form onSubmit={(e) => void handleSubmit(e)} className="mt-5 space-y-4">
+            {isRejectedToday && isResubmitting && todaySubmission && (
+              <div className="flex flex-col gap-2 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-3.5 py-3 text-xs text-[#92400E] sm:flex-row sm:items-center sm:justify-between">
+                <div className="space-y-0.5">
+                  <p className="font-bold">
+                    Pengajuan Ulang Absen (Percobaan ke-{nextAttemptNumber})
+                  </p>
+                  {todaySubmission.ownerNote && (
+                    <p className="font-medium">
+                      Catatan penolakan sebelumnya: &ldquo;{todaySubmission.ownerNote}&rdquo;
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCancelResubmit}
+                  className="inline-flex min-h-[32px] shrink-0 items-center justify-center rounded-lg border border-[#FCD34D] bg-white px-3 text-[11px] font-semibold text-[#92400E] hover:bg-[#FEF3C7]"
+                >
+                  Batal
+                </button>
+              </div>
+            )}
+
             {!windowEval.canSubmitNow && windowEval.blockReason && (
               <div
                 role="alert"
@@ -668,7 +769,13 @@ export function EmployeeSelfAttendanceView({
               className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#0F766E] px-5 text-sm font-bold text-white transition-colors hover:bg-[#115E59] disabled:cursor-not-allowed disabled:bg-[#9CA3AF]"
             >
               <Send className="h-4 w-4" />
-              <span>{submitting ? 'Mengirim Absen...' : 'Kirim Absen'}</span>
+              <span>
+                {submitting
+                  ? 'Mengirim Absen...'
+                  : isRejectedToday && isResubmitting
+                    ? `Kirim Pengajuan Ulang (ke-${nextAttemptNumber})`
+                    : 'Kirim Absen'}
+              </span>
             </button>
 
             {!selfieDataUrl && windowEval.canSubmitNow && (

@@ -1,4 +1,4 @@
-import { FormEvent, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -8,10 +8,12 @@ import {
   Info,
   KeyRound,
   Loader2,
+  Lock,
   Megaphone,
   Pencil,
   Plus,
   RotateCcw,
+  Save,
   ShieldCheck,
   Trash2,
   UserCheck,
@@ -26,6 +28,7 @@ import {
   KasirNote,
   KasirNotePriority,
   KasirNoteTarget,
+  SecuritySettings,
   UserProfile,
 } from '../types';
 import { formatDateTime, formatRupiahCompact } from '../utils/format';
@@ -36,7 +39,7 @@ import {
 import { OwnerAccessDenied } from './OwnerAccessDenied';
 import { ConfirmDialog } from './ConfirmDialog';
 
-type SettingsSection = 'accounts' | 'notes' | 'audit';
+type SettingsSection = 'accounts' | 'notes' | 'audit' | 'security';
 
 interface SettingsViewProps {
   userProfile: UserProfile | null;
@@ -49,6 +52,11 @@ interface SettingsViewProps {
   onCreateKasirNote: (payload: KasirNotePayload) => Promise<void>;
   onUpdateKasirNote: (existing: KasirNote, payload: KasirNotePayload) => Promise<void>;
   onDeleteKasirNote: (noteId: string) => Promise<void>;
+  securitySettings: SecuritySettings;
+  onSaveSecuritySettings: (
+    next: Pick<SecuritySettings, 'autoLockEnabled' | 'autoLockMinutes'>
+  ) => Promise<void>;
+  onLockNow?: () => void;
   onCopyRules?: () => void;
 }
 
@@ -76,16 +84,20 @@ const ACTION_LABELS: Record<AuditAction, { label: string; group: string; badge: 
   'wallet_note.update': { label: 'Edit Catatan Dompet', group: 'Dompet & Mutasi', badge: 'bg-[#EFF6FF] text-[#1D4ED8]' },
   'wallet_note.delete': { label: 'Hapus Catatan Dompet', group: 'Dompet & Mutasi', badge: 'bg-[#FEF2F2] text-[#B91C1C]' },
   'attendance.submit': { label: 'Ajukan Absen', group: 'Absensi & Upah', badge: 'bg-[#F0FDFA] text-[#0F766E]' },
+  attendance_resubmitted: { label: 'Ajukan Ulang Absen', group: 'Absensi & Upah', badge: 'bg-[#FFFBEB] text-[#B45309]' },
   'attendance.approve': { label: 'Setujui Absen', group: 'Absensi & Upah', badge: 'bg-[#ECFDF5] text-[#047857]' },
   'attendance.reject': { label: 'Tolak Absen', group: 'Absensi & Upah', badge: 'bg-[#FEF2F2] text-[#B91C1C]' },
   'attendance.delete': { label: 'Hapus Pengajuan', group: 'Absensi & Upah', badge: 'bg-[#FEF2F2] text-[#B91C1C]' },
   'attendance_record.save': { label: 'Simpan Upah', group: 'Absensi & Upah', badge: 'bg-[#EFF6FF] text-[#1D4ED8]' },
   'attendance_record.delete': { label: 'Hapus Upah', group: 'Absensi & Upah', badge: 'bg-[#FEF2F2] text-[#B91C1C]' },
   'settings.attendance': { label: 'Atur Jam Absen', group: 'Pengaturan', badge: 'bg-[#F5F3FF] text-[#6D28D9]' },
+  'settings.security': { label: 'Atur Kunci Layar', group: 'Pengaturan', badge: 'bg-[#F5F3FF] text-[#6D28D9]' },
   'settings.wages': { label: 'Atur Upah Default', group: 'Pengaturan', badge: 'bg-[#F5F3FF] text-[#6D28D9]' },
   'settings.qris': { label: 'Atur QRIS', group: 'Pengaturan', badge: 'bg-[#F5F3FF] text-[#6D28D9]' },
   'settings.paper': { label: 'Ukuran Kertas', group: 'Pengaturan', badge: 'bg-[#F3F4F6] text-[#374151]' },
   'settings.expense_category': { label: 'Kategori Beban', group: 'Pengaturan', badge: 'bg-[#F5F3FF] text-[#6D28D9]' },
+  'owner.lock': { label: 'Kunci Layar', group: 'Autentikasi', badge: 'bg-[#FFFBEB] text-[#B45309]' },
+  'owner.unlock': { label: 'Buka Kunci Layar', group: 'Autentikasi', badge: 'bg-[#ECFDF5] text-[#047857]' },
   'cashier.register': { label: 'Daftar Kasir', group: 'Akun Kasir', badge: 'bg-[#ECFDF5] text-[#047857]' },
   'cashier.update': { label: 'Edit Akun Kasir', group: 'Akun Kasir', badge: 'bg-[#EFF6FF] text-[#1D4ED8]' },
   'cashier.reset_password': { label: 'Reset Password', group: 'Akun Kasir', badge: 'bg-[#FFFBEB] text-[#B45309]' },
@@ -128,9 +140,26 @@ export function SettingsView({
   onCreateKasirNote,
   onUpdateKasirNote,
   onDeleteKasirNote,
+  securitySettings,
+  onSaveSecuritySettings,
+  onLockNow,
   onCopyRules,
 }: SettingsViewProps) {
   const [section, setSection] = useState<SettingsSection>('accounts');
+
+  // Security / Auto-lock settings form state
+  const [autoLockEnabled, setAutoLockEnabled] = useState(securitySettings.autoLockEnabled);
+  const [autoLockMinutesInput, setAutoLockMinutesInput] = useState(
+    String(securitySettings.autoLockMinutes)
+  );
+  const [savingSecurity, setSavingSecurity] = useState(false);
+  const [securityError, setSecurityError] = useState<string | null>(null);
+  const [securitySuccess, setSecuritySuccess] = useState<string | null>(null);
+
+  useEffect(() => {
+    setAutoLockEnabled(securitySettings.autoLockEnabled);
+    setAutoLockMinutesInput(String(securitySettings.autoLockMinutes));
+  }, [securitySettings.autoLockEnabled, securitySettings.autoLockMinutes]);
 
   // Reset password confirmation & feedback
   const [resetTarget, setResetTarget] = useState<UserProfile | null>(null);
@@ -411,6 +440,19 @@ export function SettingsView({
             >
               {auditLogs.length}
             </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSection('security')}
+            className={`inline-flex min-h-[38px] items-center gap-2 rounded-lg px-3.5 text-xs font-semibold transition-colors ${
+              section === 'security'
+                ? 'bg-[#0F766E] text-white shadow-xs'
+                : 'text-[#4B5563] hover:bg-white hover:text-[#111827]'
+            }`}
+          >
+            <Lock className="h-4 w-4" />
+            <span>Keamanan</span>
           </button>
         </div>
       </section>
@@ -1055,6 +1097,195 @@ export function SettingsView({
             </div>
           </form>
         </div>
+      )}
+
+      {/* SECTION 4: Keamanan (Auto Lock Screen Khusus Owner) */}
+      {section === 'security' && (
+        <section className="rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-xs sm:p-6">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Lock className="h-5 w-5 text-[#0F766E]" />
+                <h2 className="font-display text-lg font-bold text-[#111827]">
+                  Kunci Layar Otomatis (Password Only)
+                </h2>
+                <span
+                  className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                    autoLockEnabled
+                      ? 'border border-[#BBF7D0] bg-[#DCFCE7] text-[#166534]'
+                      : 'border border-[#E5E7EB] bg-[#F3F4F6] text-[#4B5563]'
+                  }`}
+                >
+                  {autoLockEnabled ? 'Aktif' : 'Nonaktif'}
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-[#6B7280]">
+                Hanya berlaku untuk akun <strong>Owner</strong>. Saat idle melewati batas waktu, seluruh halaman tertutup dan hanya bisa dibuka kembali dengan password Owner (akun kasir tidak terpengaruh).
+              </p>
+            </div>
+
+            {onLockNow && (
+              <button
+                type="button"
+                onClick={onLockNow}
+                className="inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-3.5 text-xs font-semibold text-[#111827] transition-colors hover:bg-[#F3F4F6]"
+              >
+                <Lock className="h-3.5 w-3.5 text-[#0F766E]" />
+                <span>Kunci Layar Sekarang</span>
+              </button>
+            )}
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              setSecurityError(null);
+              setSecuritySuccess(null);
+              const parsed = Math.round(Number(autoLockMinutesInput));
+              if (!Number.isFinite(parsed) || parsed < 3) {
+                setSecurityError('Durasi kunci layar saat nganggur minimal 3 menit.');
+                return;
+              }
+              if (parsed > 120) {
+                setSecurityError('Durasi kunci layar maksimal 120 menit.');
+                return;
+              }
+              setSavingSecurity(true);
+              void onSaveSecuritySettings({
+                autoLockEnabled,
+                autoLockMinutes: parsed,
+              })
+                .then(() => {
+                  setSecuritySuccess(
+                    autoLockEnabled
+                      ? `Auto-lock aktif (${parsed} menit) dan disimpan ke Firestore.`
+                      : 'Auto-lock dinonaktifkan dan disimpan ke Firestore.'
+                  );
+                })
+                .catch((err) => {
+                  setSecurityError(
+                    err instanceof Error ? err.message : 'Gagal menyimpan pengaturan keamanan.'
+                  );
+                })
+                .finally(() => setSavingSecurity(false));
+            }}
+            className="mt-5 max-w-xl space-y-5"
+          >
+            {/* Active / Inactive Toggle */}
+            <label className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-4">
+              <div>
+                <span className="block text-sm font-semibold text-[#111827]">
+                  Aktifkan Kunci Layar Saat Nganggur
+                </span>
+                <span className="mt-0.5 block text-xs text-[#6B7280]">
+                  Sesi login tetap aktif agar Anda cukup memasukkan password tanpa input email ulang.
+                </span>
+              </div>
+              <input
+                type="checkbox"
+                checked={autoLockEnabled}
+                onChange={(e) => {
+                  setAutoLockEnabled(e.target.checked);
+                  setSecuritySuccess(null);
+                }}
+                className="h-5 w-5 shrink-0 rounded border-[#D1D5DB] accent-[#0F766E]"
+              />
+            </label>
+
+            {/* Duration Controls */}
+            <div className={autoLockEnabled ? '' : 'opacity-60'}>
+              <label
+                htmlFor="owner-autolock-minutes"
+                className="mb-1.5 block text-xs font-semibold text-[#374151]"
+              >
+                Durasi Kunci Layar Saat Nganggur (Menit)
+              </label>
+
+              <div className="mb-2.5 flex flex-wrap gap-2">
+                {[3, 5, 10, 15].map((preset) => {
+                  const selected = Number(autoLockMinutesInput) === preset;
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => {
+                        setAutoLockMinutesInput(String(preset));
+                        setSecurityError(null);
+                        setSecuritySuccess(null);
+                      }}
+                      className={`min-h-[36px] rounded-lg border px-3.5 text-xs font-semibold transition-colors ${
+                        selected
+                          ? 'border-[#0F766E] bg-[#0F766E] text-white'
+                          : 'border-[#E5E7EB] bg-white text-[#374151] hover:bg-[#F3F4F6]'
+                      }`}
+                    >
+                      {preset} Menit
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex max-w-[200px] items-center gap-2">
+                <input
+                  id="owner-autolock-minutes"
+                  type="number"
+                  min={3}
+                  max={120}
+                  step={1}
+                  value={autoLockMinutesInput}
+                  onChange={(e) => {
+                    setAutoLockMinutesInput(e.target.value);
+                    setSecurityError(null);
+                    setSecuritySuccess(null);
+                  }}
+                  className="min-h-[42px] w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 font-mono text-sm font-bold text-[#111827] tabular-nums focus:border-[#0F766E] focus:outline-none"
+                />
+                <span className="shrink-0 text-xs font-medium text-[#6B7280]">menit</span>
+              </div>
+              <p className="mt-1 text-[11px] text-[#6B7280]">
+                Minimal 3 menit, maksimal 120 menit (default: 3 menit).
+              </p>
+            </div>
+
+            {securitySettings.updatedAt && (
+              <p className="text-[11px] text-[#6B7280]">
+                Terakhir diperbarui oleh{' '}
+                <strong className="text-[#374151]">
+                  {securitySettings.updatedByName || 'Owner'}
+                </strong>{' '}
+                · {formatDateTime(securitySettings.updatedAt)}
+              </p>
+            )}
+
+            {securityError && (
+              <div className="flex items-start gap-2 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2.5 text-xs font-medium text-[#B91C1C]">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{securityError}</span>
+              </div>
+            )}
+            {securitySuccess && (
+              <div className="flex items-start gap-2 rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] px-3.5 py-2.5 text-xs font-medium text-[#065F46]">
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{securitySuccess}</span>
+              </div>
+            )}
+
+            <div>
+              <button
+                type="submit"
+                disabled={savingSecurity}
+                className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#0F766E] px-5 text-xs font-semibold text-white transition-colors hover:bg-[#115E59] active:scale-[0.98] disabled:opacity-60"
+              >
+                {savingSecurity ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Save className="h-4 w-4" />
+                )}
+                <span>Simpan Pengaturan Keamanan</span>
+              </button>
+            </div>
+          </form>
+        </section>
       )}
 
       {/* Confirm Reset Password */}

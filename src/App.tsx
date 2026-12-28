@@ -36,6 +36,7 @@ import {
   EmployeeWageSettings,
   KasirNote,
   MenuItem,
+  SecuritySettings,
   ThermalPaperSize,
   Transaction,
   UserProfile,
@@ -53,6 +54,7 @@ import {
   loadMenu,
   loadPaperSize,
   loadQrisImage,
+  loadSecuritySettings,
   loadTransactions,
   loadWallets,
   loadWalletTransactions,
@@ -65,6 +67,7 @@ import {
   saveMenu,
   savePaperSize,
   saveQrisImage,
+  saveSecuritySettings,
   saveTransactions,
   saveWallets,
   saveWalletTransactions,
@@ -104,7 +107,9 @@ import {
   reorderCategoriesBatch,
   resetCashierPasswordOrFallback,
   ResetPasswordResult,
+  resubmitAttendanceSubmissionDoc,
   saveAttendanceSettingsDoc,
+  saveSecuritySettingsDoc,
   saveSettingsDoc,
   seedSekopCatalogToFirestore,
   SelfProfileUpdatePayload,
@@ -121,6 +126,7 @@ import {
   subscribeMyEmployeeAttendance,
   subscribeMyEmployeeDoc,
   subscribeMyKasirNotes,
+  subscribeSecuritySettings,
   subscribeTransactions,
   subscribeUserProfile,
   subscribeWalletMutations,
@@ -137,6 +143,7 @@ import {
   upsertCategoryDoc,
   upsertMenuDoc,
   upsertWalletDoc,
+  verifyOwnerPasswordForUnlock,
   WalletNotePayload,
 } from './lib/firestoreService';
 import {
@@ -156,9 +163,11 @@ import { ReportView } from './components/ReportView';
 import { EmployeeView } from './components/EmployeeView';
 import { SettingsView } from './components/SettingsView';
 import { KasirSettingsView } from './components/KasirSettingsView';
+import { OwnerLockScreen } from './components/OwnerLockScreen';
 import { ReceiptModal } from './components/ReceiptModal';
 import { QrisSettingsModal } from './components/QrisSettingsModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { useOwnerIdleLock } from './hooks/useOwnerIdleLock';
 import firestoreRulesText from '../firestore.rules?raw';
 
 export default function App() {
@@ -203,6 +212,10 @@ export default function App() {
   const [attendanceSettings, setAttendanceSettings] = useState<AttendanceSettings>(() =>
     loadAttendanceSettings()
   );
+  const [securitySettings, setSecuritySettings] = useState<SecuritySettings>(() =>
+    loadSecuritySettings()
+  );
+  const [isOwnerLocked, setIsOwnerLocked] = useState(false);
   const [attendanceSubmissions, setAttendanceSubmissions] = useState<AttendanceSubmission[]>([]);
   const [myEmployeeDoc, setMyEmployeeDoc] = useState<EmployeeItem | null>(null);
   const [kasirNotes, setKasirNotes] = useState<KasirNote[]>([]);
@@ -237,6 +250,26 @@ export default function App() {
       userProfile.isActive &&
       (userProfile.role === 'owner' || userProfile.role === 'kasir')
   );
+
+  // Trigger Owner-only idle lock (NEVER signs out so Firebase Auth stays active for re-auth)
+  const handleOwnerIdleLock = useCallback(() => {
+    if (!userProfile || !userProfile.isActive || userProfile.role !== 'owner') return;
+    setIsOwnerLocked(true);
+    void logAuditEvent(userProfile, {
+      action: 'owner.lock',
+      targetType: 'auth',
+      targetId: userProfile.uid,
+      summary: `Layar Owner "${userProfile.name}" terkunci otomatis (${securitySettings.autoLockMinutes} menit idle)`,
+    });
+  }, [userProfile, securitySettings.autoLockMinutes]);
+
+  const { resetIdleTimer } = useOwnerIdleLock({
+    enabled: Boolean(
+      firebaseUser && isOwnerRole && securitySettings.autoLockEnabled && !isOwnerLocked
+    ),
+    timeoutMinutes: securitySettings.autoLockMinutes,
+    onIdle: handleOwnerIdleLock,
+  });
 
   // Browser online/offline event listener + authenticated Firestore reachability test
   useEffect(() => {
@@ -295,6 +328,7 @@ export default function App() {
         setKasirNotes([]);
         setMyKasirNotes([]);
         setAuditLogs([]);
+        setIsOwnerLocked(false);
         setActiveTab('kasir');
       }
     });
@@ -566,6 +600,7 @@ export default function App() {
       setCashierUsers([]);
       setKasirNotes([]);
       setAuditLogs([]);
+      setIsOwnerLocked(false);
       return;
     }
 
@@ -675,6 +710,17 @@ export default function App() {
       onError: (error) => recordSyncError('auditLogs', error),
     });
 
+    const unsubSecuritySettings = subscribeSecuritySettings(
+      (settings, fromCache) => {
+        if (settings) {
+          setSecuritySettings(settings);
+          saveSecuritySettings(settings);
+        }
+        clearSyncError('settings/security', fromCache);
+      },
+      (error) => recordSyncError('settings/security', error)
+    );
+
     return () => {
       unsubWallets();
       unsubMutations();
@@ -684,6 +730,7 @@ export default function App() {
       unsubCashierUsers();
       unsubKasirNotes();
       unsubAuditLogs();
+      unsubSecuritySettings();
     };
   }, [uid, isOwnerRole]);
 
@@ -730,6 +777,7 @@ export default function App() {
     setKasirNotes([]);
     setMyKasirNotes([]);
     setAuditLogs([]);
+    setIsOwnerLocked(false);
     setSyncErrors({});
   };
 
@@ -1543,6 +1591,32 @@ export default function App() {
     showToast('Pengajuan absen selfie terkirim, menunggu konfirmasi Owner');
   };
 
+  const handleResubmitSelfAttendance = async (
+    existing: AttendanceSubmission,
+    nextSubmission: AttendanceSubmission
+  ): Promise<void> => {
+    const saved = await resubmitAttendanceSubmissionDoc(
+      existing,
+      nextSubmission,
+      userProfile
+    );
+    setAttendanceSubmissions((prev) => {
+      const filtered = prev.filter((s) => s.id !== saved.id);
+      return [saved, ...filtered].sort((a, b) =>
+        (b.submittedAt || '').localeCompare(a.submittedAt || '')
+      );
+    });
+    void logAuditEvent(userProfile, {
+      action: 'attendance_resubmitted',
+      targetType: 'attendanceSubmissions',
+      targetId: saved.id,
+      summary: `Ajukan ulang absen selfie (${saved.date}) · Percobaan ke-${saved.attemptCount ?? 2}${saved.isLate ? ` · Telat ${saved.lateMinutes} menit` : ' · Tepat waktu'}`,
+    });
+    showToast(
+      `Pengajuan ulang absen (percobaan ke-${saved.attemptCount ?? 2}) terkirim, menunggu konfirmasi Owner`
+    );
+  };
+
   const handleApproveSubmission = async (
     submission: AttendanceSubmission,
     attendanceRecord: EmployeeAttendance,
@@ -1811,6 +1885,53 @@ export default function App() {
     showToast('Password akun berhasil diperbarui');
   };
 
+  // Owner-only Auto Lock Screen handlers
+  const handleSaveSecuritySettings = async (
+    next: Pick<SecuritySettings, 'autoLockEnabled' | 'autoLockMinutes'>
+  ): Promise<void> => {
+    if (!ensureOwnerWritable()) {
+      throw new Error('Aksi ini hanya dapat dilakukan oleh akun Owner.');
+    }
+    const saved = await saveSecuritySettingsDoc(next, userProfile);
+    setSecuritySettings(saved);
+    saveSecuritySettings(saved);
+    resetIdleTimer();
+    void logAuditEvent(userProfile, {
+      action: 'settings.security',
+      targetType: 'settings',
+      targetId: 'security',
+      summary: `Pengaturan kunci layar otomatis: ${saved.autoLockEnabled ? `Aktif (${saved.autoLockMinutes} menit)` : 'Nonaktif'}`,
+    });
+    showToast('Pengaturan kunci layar disimpan');
+  };
+
+  const handleLockOwnerNow = () => {
+    if (!ensureOwnerWritable()) return;
+    setIsOwnerLocked(true);
+    void logAuditEvent(userProfile, {
+      action: 'owner.lock',
+      targetType: 'auth',
+      targetId: userProfile?.uid || 'owner',
+      summary: `Owner "${userProfile?.name || 'Owner'}" mengunci layar secara manual`,
+    });
+  };
+
+  const handleUnlockOwner = async (password: string): Promise<void> => {
+    if (!userProfile || !isOwnerRole) {
+      throw new Error('Sesi Owner tidak valid.');
+    }
+    await verifyOwnerPasswordForUnlock(userProfile, password);
+    setIsOwnerLocked(false);
+    resetIdleTimer();
+    void logAuditEvent(userProfile, {
+      action: 'owner.unlock',
+      targetType: 'auth',
+      targetId: userProfile.uid,
+      summary: `Owner "${userProfile.name}" membuka kunci layar dengan verifikasi password`,
+    });
+    showToast('Layar berhasil dibuka');
+  };
+
   // First screen gate: single-step Firebase Auth Email/Password + users/{uid} role check
   if (!firebaseUser || !isStaffActive) {
     return (
@@ -1908,8 +2029,15 @@ export default function App() {
               icon: <WifiOff className="h-3.5 w-3.5" />,
             };
 
+  const lockedOwnerActive = Boolean(isOwnerRole && isOwnerLocked && userProfile);
+
   return (
-    <div className="flex min-h-screen flex-col bg-[#F6F7F8] text-[#111827]">
+    <>
+      <div
+        className="flex min-h-screen flex-col bg-[#F6F7F8] text-[#111827]"
+        inert={lockedOwnerActive ? true : undefined}
+        aria-hidden={lockedOwnerActive ? true : undefined}
+      >
       {/* Sticky Top Header (3-zone contract) */}
       <header className="no-print sticky top-0 z-40 h-[61px] border-b border-[#E5E7EB] bg-white/95 backdrop-blur-sm print:hidden">
         <div className="mx-auto flex h-full w-full max-w-[1440px] items-center justify-between gap-4 px-4 sm:gap-8 sm:px-6">
@@ -2203,6 +2331,7 @@ export default function App() {
             onSaveAttendance={handleSaveAttendance}
             onDeleteAttendance={handleDeleteAttendance}
             onSubmitSelfAttendance={handleSubmitSelfAttendance}
+            onResubmitSelfAttendance={handleResubmitSelfAttendance}
             onApproveSubmission={handleApproveSubmission}
             onRejectSubmission={handleRejectSubmission}
             onDeleteSubmission={handleDeleteSubmission}
@@ -2222,6 +2351,9 @@ export default function App() {
               onCreateKasirNote={handleCreateKasirNote}
               onUpdateKasirNote={handleUpdateKasirNote}
               onDeleteKasirNote={handleDeleteKasirNote}
+              securitySettings={securitySettings}
+              onSaveSecuritySettings={handleSaveSecuritySettings}
+              onLockNow={handleLockOwnerNow}
               onCopyRules={() => void handleCopyRules()}
             />
           ) : userProfile && userProfile.isActive && userProfile.role === 'kasir' ? (
@@ -2386,6 +2518,17 @@ export default function App() {
           {toast}
         </div>
       )}
-    </div>
+      </div>
+
+      {/* Full-screen Owner Auto-Lock Overlay (Password Only, never calls signOut on lock) */}
+      {lockedOwnerActive && userProfile && (
+        <OwnerLockScreen
+          userProfile={userProfile}
+          autoLockMinutes={securitySettings.autoLockMinutes}
+          onUnlock={handleUnlockOwner}
+          onLogout={handleSignOut}
+        />
+      )}
+    </>
   );
 }

@@ -22,6 +22,7 @@ import {
 import { auth, db, OperationType, buildFirestoreErrorInfo } from './firebase';
 import {
   AppSettingsDoc,
+  AttendanceRejectionHistoryItem,
   AttendanceSettings,
   AttendanceSubmission,
   AuditAction,
@@ -33,6 +34,7 @@ import {
   KasirNotePriority,
   KasirNoteTarget,
   MenuItem,
+  SecuritySettings,
   SocialLinkItem,
   SocialPlatform,
   Transaction,
@@ -48,7 +50,11 @@ import {
   buildSeedWallets,
   DEFAULT_EXPENSE_CATEGORIES,
 } from '../data/seed';
-import { normalizeAttendanceSettings, sortCategories } from '../utils/storage';
+import {
+  normalizeAttendanceSettings,
+  normalizeSecuritySettings,
+  sortCategories,
+} from '../utils/storage';
 import { buildAttendanceSubmissionId } from '../utils/attendance';
 
 export const COLLECTIONS = {
@@ -69,6 +75,7 @@ export const COLLECTIONS = {
 
 export const APP_SETTINGS_DOC_ID = 'app';
 export const ATTENDANCE_SETTINGS_DOC_ID = 'attendance';
+export const SECURITY_SETTINGS_DOC_ID = 'security';
 
 export interface SnapshotCallbacks<T> {
   onData: (items: T[], fromCache: boolean) => void;
@@ -1004,6 +1011,8 @@ export async function createAttendanceSubmissionDoc(
     reviewedAt: null,
     reviewedBy: null,
     attendanceRecordId: null,
+    attemptCount: 1,
+    previousRejections: [],
   };
 
   const path = `${COLLECTIONS.ATTENDANCE_SUBMISSIONS}/${expectedId}`;
@@ -1012,6 +1021,120 @@ export async function createAttendanceSubmissionDoc(
     return cleanPayload;
   } catch (error) {
     logAndExtract(error, OperationType.CREATE, path);
+    throw error;
+  }
+}
+
+export async function resubmitAttendanceSubmissionDoc(
+  existing: AttendanceSubmission,
+  nextSubmission: AttendanceSubmission,
+  actor: UserProfile | null | undefined
+): Promise<AttendanceSubmission> {
+  const staff = assertActiveStaff(actor, 'mengajukan ulang absen');
+  const expectedId = buildAttendanceSubmissionId(existing.date, staff.uid);
+
+  if (existing.userUid !== staff.uid || existing.id !== expectedId) {
+    throw new Error('Anda hanya dapat mengajukan ulang absen milik akun sendiri.');
+  }
+  if (existing.status !== 'rejected') {
+    throw new Error('Pengajuan ulang hanya tersedia jika absen sebelumnya berstatus Ditolak.');
+  }
+  if (
+    typeof nextSubmission.selfieUrl !== 'string' ||
+    !nextSubmission.selfieUrl.startsWith('data:image/') ||
+    nextSubmission.selfieUrl.length > 400_000
+  ) {
+    throw new Error('Foto selfie terbaru wajib diambil dan tidak boleh melebihi batas ukuran.');
+  }
+
+  const prevAttempt =
+    typeof existing.attemptCount === 'number' && existing.attemptCount >= 1
+      ? Math.round(existing.attemptCount)
+      : 1;
+  const nextAttempt = prevAttempt + 1;
+
+  const rejectionSnapshot: AttendanceRejectionHistoryItem = {
+    attempt: prevAttempt,
+    submittedAt: existing.submittedAt || new Date().toISOString(),
+    reviewedAt: existing.reviewedAt ?? null,
+    reviewedBy: existing.reviewedBy ?? null,
+    ownerNote: (existing.ownerNote || '').trim().slice(0, 300),
+  };
+
+  const prevHistory = Array.isArray(existing.previousRejections)
+    ? existing.previousRejections
+    : [];
+  const nextHistory = [...prevHistory, rejectionSnapshot].slice(-15);
+
+  const updatedPayload: AttendanceSubmission = {
+    id: expectedId,
+    date: existing.date,
+    submittedAt: nextSubmission.submittedAt || new Date().toISOString(),
+    userUid: staff.uid,
+    userEmail: staff.email || existing.userEmail || '',
+    employeeId: nextSubmission.employeeId ?? existing.employeeId ?? null,
+    employeeName: nextSubmission.employeeName.trim() || staff.name || existing.employeeName,
+    status: 'pending',
+    isLate: Boolean(nextSubmission.isLate),
+    lateMinutes: Math.max(0, Math.round(Number(nextSubmission.lateMinutes) || 0)),
+    selfieUrl: nextSubmission.selfieUrl,
+    dailyWage: Math.max(0, Math.round(Number(nextSubmission.dailyWage) || 0)),
+    mealAllowance: Math.max(0, Math.round(Number(nextSubmission.mealAllowance) || 0)),
+    incentive: Math.max(0, Math.round(Number(nextSubmission.incentive) || 0)),
+    total: Math.max(
+      0,
+      Math.round(
+        (Number(nextSubmission.dailyWage) || 0) +
+          (Number(nextSubmission.mealAllowance) || 0) +
+          (Number(nextSubmission.incentive) || 0)
+      )
+    ),
+    employeeNote: (nextSubmission.employeeNote || '').trim().slice(0, 300),
+    ownerNote: '',
+    reviewedAt: null,
+    reviewedBy: null,
+    attendanceRecordId: null,
+    attemptCount: nextAttempt,
+    previousRejections: nextHistory,
+  };
+
+  const path = `${COLLECTIONS.ATTENDANCE_SUBMISSIONS}/${expectedId}`;
+  try {
+    await updateDoc(doc(db, COLLECTIONS.ATTENDANCE_SUBMISSIONS, expectedId), {
+      submittedAt: updatedPayload.submittedAt,
+      employeeId: updatedPayload.employeeId,
+      employeeName: updatedPayload.employeeName,
+      userEmail: updatedPayload.userEmail,
+      status: 'pending',
+      isLate: updatedPayload.isLate,
+      lateMinutes: updatedPayload.lateMinutes,
+      selfieUrl: updatedPayload.selfieUrl,
+      dailyWage: updatedPayload.dailyWage,
+      mealAllowance: updatedPayload.mealAllowance,
+      incentive: updatedPayload.incentive,
+      total: updatedPayload.total,
+      employeeNote: updatedPayload.employeeNote,
+      ownerNote: '',
+      reviewedAt: null,
+      reviewedBy: null,
+      attendanceRecordId: null,
+      attemptCount: nextAttempt,
+      previousRejections: nextHistory,
+    });
+    return updatedPayload;
+  } catch (error) {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : '';
+    const msg = error instanceof Error ? error.message : String(error);
+    if (code === 'permission-denied' || msg.includes('Missing or insufficient permissions')) {
+      console.warn('Attendance resubmission blocked by Firestore Rules:', path);
+      throw new Error(
+        'Izin pengajuan ulang absen belum aktif di project sekop-f4079. Minta Owner klik "Salin Firestore Rules" di Pengaturan → tempel & Publish di Firebase Console.'
+      );
+    }
+    logAndExtract(error, OperationType.UPDATE, path);
     throw error;
   }
 }
@@ -2195,3 +2318,111 @@ export async function deleteWalletNoteDoc(
     throwWalletNotesPermissionMessage(error, OperationType.DELETE, path);
   }
 }
+
+// ---------- Owner-only Auto-Lock Security Settings (settings/security) ----------
+
+export function subscribeSecuritySettings(
+  onData: (settings: SecuritySettings | null, fromCache: boolean) => void,
+  onError: (error: unknown, message: string) => void
+): Unsubscribe {
+  const path = `${COLLECTIONS.SETTINGS}/${SECURITY_SETTINGS_DOC_ID}`;
+  return onSnapshot(
+    doc(db, COLLECTIONS.SETTINGS, SECURITY_SETTINGS_DOC_ID),
+    { includeMetadataChanges: true },
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null, snap.metadata.fromCache);
+        return;
+      }
+      const normalized = normalizeSecuritySettings(
+        snap.data() as Partial<SecuritySettings>
+      );
+      onData(normalized, snap.metadata.fromCache);
+    },
+    (error) => {
+      const msg = logAndExtract(error, OperationType.GET, path);
+      onError(error, msg);
+    }
+  );
+}
+
+export async function saveSecuritySettingsDoc(
+  settings: Pick<SecuritySettings, 'autoLockEnabled' | 'autoLockMinutes'>,
+  actor: UserProfile | null | undefined
+): Promise<SecuritySettings> {
+  const owner = assertActiveOwner(actor, 'mengubah pengaturan keamanan layar');
+  const rawMinutes = Number(settings.autoLockMinutes);
+  if (!Number.isFinite(rawMinutes) || rawMinutes < 3) {
+    throw new Error('Durasi kunci layar otomatis minimal 3 menit.');
+  }
+  const cleanMinutes = Math.min(120, Math.round(rawMinutes));
+  const payload: SecuritySettings = {
+    autoLockEnabled: Boolean(settings.autoLockEnabled),
+    autoLockMinutes: cleanMinutes,
+    updatedAt: new Date().toISOString(),
+    updatedByUid: owner.uid,
+    updatedByName: (owner.name || owner.email || owner.uid).trim(),
+  };
+  const path = `${COLLECTIONS.SETTINGS}/${SECURITY_SETTINGS_DOC_ID}`;
+  try {
+    await setDoc(doc(db, COLLECTIONS.SETTINGS, SECURITY_SETTINGS_DOC_ID), payload, {
+      merge: true,
+    });
+    return payload;
+  } catch (error) {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : '';
+    const msg = error instanceof Error ? error.message : String(error);
+    if (code === 'permission-denied' || msg.includes('Missing or insufficient permissions')) {
+      throw new Error(
+        'Izin menyimpan pengaturan keamanan ditolak. Pastikan Firestore Rules terbaru sudah di-publish di Firebase Console.'
+      );
+    }
+    logAndExtract(error, OperationType.WRITE, path);
+    throw error;
+  }
+}
+
+/**
+ * Validates the currently signed-in Owner's password via Firebase Auth
+ * reauthenticateWithCredential WITHOUT calling signOut().
+ */
+export async function verifyOwnerPasswordForUnlock(
+  actor: UserProfile | null | undefined,
+  password: string
+): Promise<void> {
+  const owner = assertActiveOwner(actor, 'membuka kunci layar owner');
+  const currentUser = auth.currentUser;
+  const ownerEmail = currentUser?.email || owner.email;
+  if (!currentUser || currentUser.uid !== owner.uid || !ownerEmail) {
+    throw new Error('Sesi akun Owner tidak ditemukan. Silakan Logout Penuh dan login kembali.');
+  }
+  if (!password) {
+    throw new Error('Masukkan password Owner terlebih dahulu.');
+  }
+  try {
+    const credential = EmailAuthProvider.credential(ownerEmail, password);
+    await reauthenticateWithCredential(currentUser, credential);
+  } catch (error) {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : '';
+    if (code === 'auth/wrong-password' || code === 'auth/invalid-credential') {
+      throw new Error('Password salah. Layar tetap terkunci, silakan coba lagi.');
+    }
+    if (code === 'auth/too-many-requests') {
+      throw new Error('Terlalu banyak percobaan salah. Tunggu sebentar lalu coba lagi.');
+    }
+    if (code === 'auth/network-request-failed') {
+      throw new Error('Tidak dapat menghubungi server autentikasi. Periksa koneksi internet Anda.');
+    }
+    if (code === 'auth/user-mismatch' || code === 'auth/user-token-expired') {
+      throw new Error('Sesi tidak valid. Silakan gunakan tombol "Logout Penuh" dan login kembali.');
+    }
+    throw new Error('Gagal memverifikasi password. Silakan coba lagi.');
+  }
+}
+

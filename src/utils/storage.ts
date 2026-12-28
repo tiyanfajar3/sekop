@@ -17,6 +17,7 @@ import {
   EmployeeItem,
   EmployeeWageSettings,
   MenuItem,
+  SecuritySettings,
   ThermalPaperSize,
   Transaction,
   WalletItem,
@@ -435,5 +436,50 @@ export function saveAttendanceSettings(settings: AttendanceSettings): void {
   }
 }
 
+const SECURITY_SETTINGS_STORAGE_KEY = 'sekop_pos_security_settings_v1';
 
+export const DEFAULT_SECURITY_SETTINGS: SecuritySettings = {
+  autoLockEnabled: true,
+  autoLockMinutes: 3,
+};
 
+export function normalizeSecuritySettings(
+  raw: Partial<SecuritySettings> | null | undefined
+): SecuritySettings {
+  if (!raw) return { ...DEFAULT_SECURITY_SETTINGS };
+  const rawMinutes = Number(raw.autoLockMinutes);
+  const clampedMinutes = Number.isFinite(rawMinutes)
+    ? Math.min(120, Math.max(3, Math.round(rawMinutes)))
+    : DEFAULT_SECURITY_SETTINGS.autoLockMinutes;
+  return {
+    autoLockEnabled: raw.autoLockEnabled !== false,
+    autoLockMinutes: clampedMinutes,
+    ...(typeof raw.updatedAt === 'string' ? { updatedAt: raw.updatedAt } : {}),
+    ...(typeof raw.updatedByUid === 'string' ? { updatedByUid: raw.updatedByUid } : {}),
+    ...(typeof raw.updatedByName === 'string' ? { updatedByName: raw.updatedByName } : {}),
+  };
+}
+
+export function loadSecuritySettings(): SecuritySettings {
+  try {
+    const raw = window.localStorage.getItem(SECURITY_SETTINGS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<SecuritySettings>;
+      return normalizeSecuritySettings(parsed);
+    }
+  } catch {
+    // Ignore storage error
+  }
+  return { ...DEFAULT_SECURITY_SETTINGS };
+}
+
+export function saveSecuritySettings(settings: SecuritySettings): void {
+  try {
+    window.localStorage.setItem(
+      SECURITY_SETTINGS_STORAGE_KEY,
+      JSON.stringify(normalizeSecuritySettings(settings))
+    );
+  } catch {
+    // Ignore storage error
+  }
+}

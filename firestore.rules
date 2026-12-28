@@ -287,27 +287,63 @@ service cloud.firestore {
         && (!('ownerNote' in request.resource.data) || request.resource.data.ownerNote == '')
         && (!('reviewedAt' in request.resource.data) || request.resource.data.reviewedAt == null)
         && (!('reviewedBy' in request.resource.data) || request.resource.data.reviewedBy == null);
-      allow update: if isOwner()
-        && request.resource.data.status in ['pending', 'approved', 'rejected']
-        && request.resource.data.dailyWage is number
-        && request.resource.data.dailyWage >= 0
-        && request.resource.data.mealAllowance is number
-        && request.resource.data.mealAllowance >= 0
-        && request.resource.data.incentive is number
-        && request.resource.data.incentive >= 0
-        && request.resource.data.total is number
-        && request.resource.data.total >= 0
-        && (!('ownerNote' in request.resource.data)
-          || request.resource.data.ownerNote == null
-          || (request.resource.data.ownerNote is string && request.resource.data.ownerNote.size() <= 300));
+      allow update: if (
+          isOwner()
+          && request.resource.data.status in ['pending', 'approved', 'rejected']
+          && request.resource.data.dailyWage is number
+          && request.resource.data.dailyWage >= 0
+          && request.resource.data.mealAllowance is number
+          && request.resource.data.mealAllowance >= 0
+          && request.resource.data.incentive is number
+          && request.resource.data.incentive >= 0
+          && request.resource.data.total is number
+          && request.resource.data.total >= 0
+          && (!('ownerNote' in request.resource.data)
+            || request.resource.data.ownerNote == null
+            || (request.resource.data.ownerNote is string && request.resource.data.ownerNote.size() <= 300))
+        )
+        || (
+          isKasirOrOwner()
+          && resource.data.userUid == request.auth.uid
+          && resource.data.status == 'rejected'
+          && request.resource.data.userUid == resource.data.userUid
+          && request.resource.data.date == resource.data.date
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.status == 'pending'
+          && request.resource.data.selfieUrl is string
+          && request.resource.data.selfieUrl.size() > 30
+          && request.resource.data.selfieUrl.size() <= 400000
+          && request.resource.data.dailyWage is number
+          && request.resource.data.dailyWage >= 0
+          && request.resource.data.mealAllowance is number
+          && request.resource.data.mealAllowance >= 0
+          && request.resource.data.incentive is number
+          && request.resource.data.incentive >= 0
+          && request.resource.data.total is number
+          && request.resource.data.total >= 0
+          && request.resource.data.employeeName is string
+          && request.resource.data.employeeName.size() > 0
+          && request.resource.data.employeeName.size() <= 120
+          && (!('employeeNote' in request.resource.data)
+            || (request.resource.data.employeeNote is string && request.resource.data.employeeNote.size() <= 300))
+          && request.resource.data.ownerNote == ''
+          && request.resource.data.reviewedAt == null
+          && request.resource.data.reviewedBy == null
+          && (!('attendanceRecordId' in request.resource.data) || request.resource.data.attendanceRecordId == null)
+          && request.resource.data.attemptCount is number
+          && request.resource.data.attemptCount == resource.data.get('attemptCount', 1) + 1
+          && request.resource.data.attemptCount <= 50
+          && (!('previousRejections' in request.resource.data)
+            || (request.resource.data.previousRejections is list && request.resource.data.previousRejections.size() <= 20))
+        );
       allow delete: if isOwner();
     }
 
-    // ---------- Pengaturan Aplikasi (settings/app & settings/attendance) ----------
-    // Semua staf aktif dapat membaca (untuk QRIS, ukuran kertas termal, upah default, & jam mulai absen).
-    // Hanya Owner yang boleh mengubah pengaturan.
+    // ---------- Pengaturan Aplikasi (settings/app, settings/attendance, settings/security) ----------
+    // settings/security khusus Owner. Pengaturan lain dapat dibaca staf aktif.
+    // Hanya Owner yang boleh mengubah seluruh pengaturan.
     match /settings/{settingId} {
-      allow read: if isKasirOrOwner();
+      allow read: if settingId == 'security' ? isOwner() : isKasirOrOwner();
       allow create, update, delete: if isOwner();
     }
 

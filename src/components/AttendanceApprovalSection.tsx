@@ -420,7 +420,14 @@ export function AttendanceApprovalSection({
                     </td>
 
                     <td className="px-3 py-3 whitespace-nowrap">
-                      {statusBadge(sub.status)}
+                      <div className="flex flex-col items-start gap-1">
+                        {statusBadge(sub.status)}
+                        {(sub.attemptCount ?? 1) > 1 && (
+                          <span className="inline-flex items-center rounded border border-[#CCFBF1] bg-[#F0FDFA] px-2 py-0.5 text-[10px] font-bold text-[#0F766E]">
+                            Percobaan ke-{sub.attemptCount}
+                          </span>
+                        )}
+                      </div>
                     </td>
 
                     <td className="px-3 py-3 text-right whitespace-nowrap">
@@ -434,7 +441,7 @@ export function AttendanceApprovalSection({
                       </div>
                     </td>
 
-                    <td className="max-w-[200px] px-3 py-3">
+                    <td className="max-w-[220px] px-3 py-3">
                       {sub.employeeNote ? (
                         <p className="text-[11px] text-[#374151]">
                           <span className="font-semibold">Staf:</span> {sub.employeeNote}
@@ -445,9 +452,21 @@ export function AttendanceApprovalSection({
                           <span className="font-semibold">Owner:</span> {sub.ownerNote}
                         </p>
                       ) : null}
-                      {!sub.employeeNote && !sub.ownerNote && (
-                        <span className="text-[11px] text-[#9CA3AF]">—</span>
-                      )}
+                      {Array.isArray(sub.previousRejections) &&
+                        sub.previousRejections.length > 0 && (
+                          <p className="mt-1 text-[10px] text-[#9CA3AF]">
+                            Riwayat tolak ({sub.previousRejections.length}x)
+                            {sub.previousRejections[sub.previousRejections.length - 1]?.ownerNote
+                              ? `: "${sub.previousRejections[sub.previousRejections.length - 1].ownerNote}"`
+                              : ''}
+                          </p>
+                        )}
+                      {!sub.employeeNote &&
+                        !sub.ownerNote &&
+                        (!Array.isArray(sub.previousRejections) ||
+                          sub.previousRejections.length === 0) && (
+                          <span className="text-[11px] text-[#9CA3AF]">—</span>
+                        )}
                     </td>
 
                     <td className="px-3 py-3 text-right whitespace-nowrap">

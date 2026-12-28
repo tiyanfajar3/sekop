@@ -63,6 +63,10 @@ interface EmployeeViewProps {
   onSaveAttendance: (record: EmployeeAttendance) => void;
   onDeleteAttendance: (recordId: string) => void;
   onSubmitSelfAttendance: (submission: AttendanceSubmission) => Promise<void>;
+  onResubmitSelfAttendance: (
+    existing: AttendanceSubmission,
+    nextSubmission: AttendanceSubmission
+  ) => Promise<void>;
   onApproveSubmission: (
     submission: AttendanceSubmission,
     attendanceRecord: EmployeeAttendance,
@@ -118,6 +122,7 @@ export function EmployeeView({
   onSaveAttendance,
   onDeleteAttendance,
   onSubmitSelfAttendance,
+  onResubmitSelfAttendance,
   onApproveSubmission,
   onRejectSubmission,
   onDeleteSubmission,
@@ -342,6 +347,7 @@ export function EmployeeView({
         wageSettings={wageSettings}
         mySubmissions={attendanceSubmissions}
         onSubmitAttendance={onSubmitSelfAttendance}
+        onResubmitAttendance={onResubmitSelfAttendance}
       />
     );
   }

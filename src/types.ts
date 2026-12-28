@@ -169,6 +169,14 @@ export interface AttendanceSettings {
   updatedBy?: string;
 }
 
+export interface SecuritySettings {
+  autoLockEnabled: boolean;
+  autoLockMinutes: number; // minimum 3 minutes
+  updatedAt?: string;
+  updatedByUid?: string;
+  updatedByName?: string;
+}
+
 export interface EmployeeItem {
   id: string;
   name: string;
@@ -203,6 +211,14 @@ export interface EmployeeAttendance {
   submissionId?: string | null;
 }
 
+export interface AttendanceRejectionHistoryItem {
+  attempt: number;
+  submittedAt: string;
+  reviewedAt: string | null;
+  reviewedBy: string | null;
+  ownerNote: string;
+}
+
 export interface AttendanceSubmission {
   id: string; // `${date}__${userUid}`
   date: string; // YYYY-MM-DD
@@ -224,6 +240,8 @@ export interface AttendanceSubmission {
   reviewedAt?: string | null;
   reviewedBy?: string | null;
   attendanceRecordId?: string | null;
+  attemptCount?: number;
+  previousRejections?: AttendanceRejectionHistoryItem[];
 }
 
 export type KasirNoteTarget = 'all' | 'specific';
@@ -287,16 +305,20 @@ export type AuditAction =
   | 'wallet_note.update'
   | 'wallet_note.delete'
   | 'attendance.submit'
+  | 'attendance_resubmitted'
   | 'attendance.approve'
   | 'attendance.reject'
   | 'attendance.delete'
   | 'attendance_record.save'
   | 'attendance_record.delete'
   | 'settings.attendance'
+  | 'settings.security'
   | 'settings.wages'
   | 'settings.qris'
   | 'settings.paper'
   | 'settings.expense_category'
+  | 'owner.lock'
+  | 'owner.unlock'
   | 'cashier.register'
   | 'cashier.update'
   | 'cashier.reset_password'
