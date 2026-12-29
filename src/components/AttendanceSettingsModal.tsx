@@ -67,14 +67,14 @@ export function AttendanceSettingsModal({
 
   return (
     <div
-      className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 print:hidden"
+      className="animate-sekop-backdrop no-print fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 print:hidden"
       role="dialog"
       aria-modal="true"
       aria-labelledby="att-settings-title"
       onClick={onClose}
     >
       <div
-        className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[#E5E7EB] bg-white p-6 shadow-2xl"
+        className="animate-sekop-modal max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[#E5E7EB] bg-white p-6 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">

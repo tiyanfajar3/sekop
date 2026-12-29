@@ -11,6 +11,7 @@ import {
   ClipboardList,
   UtensilsCrossed,
   Wallet,
+  Package,
   BarChart3,
   Users,
   Settings,
@@ -22,10 +23,12 @@ import {
   Copy,
   Check,
   KeyRound,
+  ChevronDown,
 } from 'lucide-react';
 import {
   AppTab,
   ApprovalRequest,
+  ApprovalRequestTransactionState,
   AttendanceSettings,
   AttendanceSubmission,
   AuditLogEntry,
@@ -39,6 +42,8 @@ import {
   MenuItem,
   OwnerNote,
   SecuritySettings,
+  StockItem,
+  StockOpnameLog,
   ThermalPaperSize,
   Transaction,
   UserProfile,
@@ -83,6 +88,7 @@ import {
 import {
   approveAttendanceSubmissionBatch,
   approveTransactionDeleteRequestAtomic,
+  approveTransactionEditRequestAtomic,
   CashierRegistrationPayload,
   changeOwnPassword,
   createAttendanceSubmissionDoc,
@@ -90,6 +96,7 @@ import {
   createOwnerNoteDoc,
   createTransactionDeleteRequestDoc,
   createTransactionDoc,
+  createTransactionEditRequestDoc,
   createWalletMutationDoc,
   createWalletNoteDoc,
   createWalletTransferAtomic,
@@ -112,6 +119,7 @@ import {
   registerCashierProfileAndEmployeeBatch,
   rejectAttendanceSubmissionDoc,
   rejectTransactionDeleteRequestAtomic,
+  rejectTransactionEditRequestAtomic,
   renameCategoryWithMenuSync,
   renameEmployeeWithAttendanceSync,
   reorderCategoriesBatch,
@@ -159,6 +167,15 @@ import {
   verifyOwnerPasswordForUnlock,
   WalletNotePayload,
   WalletTransferPayload,
+  StockItemPayload,
+  StockOpnameSessionPayload,
+  subscribeStockItems,
+  subscribeStockOpnameLogs,
+  createStockItemDoc,
+  updateStockItemDoc,
+  deleteStockItemDoc,
+  submitStockOpnameAtomic,
+  deleteStockOpnameLogDoc,
 } from './lib/firestoreService';
 import {
   DEFAULT_EMPLOYEE_WAGES,
@@ -173,6 +190,7 @@ import { PosView } from './components/PosView';
 import { OrdersView } from './components/OrdersView';
 import { MenuManagerView } from './components/MenuManagerView';
 import { WalletView } from './components/WalletView';
+import { StockOpnameView } from './components/StockOpnameView';
 import { ReportView } from './components/ReportView';
 import { EmployeeView } from './components/EmployeeView';
 import { SettingsView } from './components/SettingsView';
@@ -182,6 +200,8 @@ import { ReceiptModal } from './components/ReceiptModal';
 import { QrisSettingsModal } from './components/QrisSettingsModal';
 import { ProfilePhotoLightbox } from './components/ProfilePhotoLightbox';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { CelebrationBurst } from './components/CelebrationBurst';
+import { LogoutConfirmModal } from './components/LogoutConfirmModal';
 import { useOwnerIdleLock } from './hooks/useOwnerIdleLock';
 import firestoreRulesText from '../firestore.rules?raw';
 
@@ -215,6 +235,8 @@ export default function App() {
   const [walletTransactions, setWalletTransactions] = useState<WalletTransaction[]>([]);
   const [walletNotes, setWalletNotes] = useState<WalletNote[]>([]);
   const [ownerNotes, setOwnerNotes] = useState<OwnerNote[]>([]);
+  const [stockItems, setStockItems] = useState<StockItem[]>([]);
+  const [stockOpnameLogs, setStockOpnameLogs] = useState<StockOpnameLog[]>([]);
   const [expenseCategories, setExpenseCategories] = useState<string[]>(() =>
     loadExpenseCategories()
   );
@@ -244,6 +266,34 @@ export default function App() {
   const [cart, setCart] = useState<CartItem[]>([]);
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
   const [resetSignal, setResetSignal] = useState(0);
+  const [openOwnerNavGroup, setOpenOwnerNavGroup] = useState<string | null>(null);
+  const ownerNavRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!openOwnerNavGroup) return;
+    const handlePointerDown = (e: MouseEvent | TouchEvent) => {
+      if (
+        ownerNavRef.current &&
+        e.target instanceof Node &&
+        !ownerNavRef.current.contains(e.target)
+      ) {
+        setOpenOwnerNavGroup(null);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpenOwnerNavGroup(null);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('touchstart', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('touchstart', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [openOwnerNavGroup]);
 
   const [activeReceipt, setActiveReceipt] = useState<{
     transaction: Transaction;
@@ -255,6 +305,12 @@ export default function App() {
   const [headerAvatarBroken, setHeaderAvatarBroken] = useState(false);
   const [seeding, setSeeding] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [celebrationId, setCelebrationId] = useState(0);
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const triggerCelebration = useCallback(() => {
+    setCelebrationId((prev) => prev + 1);
+  }, []);
 
   useEffect(() => {
     setHeaderAvatarBroken(false);
@@ -349,6 +405,8 @@ export default function App() {
         setWalletTransactions([]);
         setWalletNotes([]);
         setOwnerNotes([]);
+        setStockItems([]);
+        setStockOpnameLogs([]);
         setEmployees([]);
         setEmployeeAttendance([]);
         setCashierUsers([]);
@@ -634,6 +692,8 @@ export default function App() {
       setWalletTransactions([]);
       setWalletNotes([]);
       setOwnerNotes([]);
+      setStockItems([]);
+      setStockOpnameLogs([]);
       setEmployees([]);
       setEmployeeAttendance([]);
       setCashierUsers([]);
@@ -715,6 +775,22 @@ export default function App() {
       onError: (error) => recordSyncError('ownerNotes', error),
     });
 
+    const unsubStockItems = subscribeStockItems({
+      onData: (items, fromCache) => {
+        setStockItems(items);
+        clearSyncError('stockItems', fromCache);
+      },
+      onError: (error) => recordSyncError('stockItems', error),
+    });
+
+    const unsubStockOpnameLogs = subscribeStockOpnameLogs({
+      onData: (items, fromCache) => {
+        setStockOpnameLogs(items);
+        clearSyncError('stockOpnameLogs', fromCache);
+      },
+      onError: (error) => recordSyncError('stockOpnameLogs', error),
+    });
+
     const unsubEmployees = subscribeEmployees({
       onData: (items, fromCache) => {
         setEmployees(items);
@@ -773,6 +849,8 @@ export default function App() {
       unsubMutations();
       unsubWalletNotes();
       unsubOwnerNotes();
+      unsubStockItems();
+      unsubStockOpnameLogs();
       unsubEmployees();
       unsubAttendance();
       unsubCashierUsers();
@@ -809,6 +887,9 @@ export default function App() {
     }
     hasRedirectedUidRef.current = null;
     pendingLoginAuditRef.current = false;
+    setOpenOwnerNavGroup(null);
+    setLogoutConfirmOpen(false);
+    setLoggingOut(false);
     setActiveTab('kasir');
     setCart([]);
     setMobileCartOpen(false);
@@ -817,6 +898,8 @@ export default function App() {
     setWalletTransactions([]);
     setWalletNotes([]);
     setOwnerNotes([]);
+    setStockItems([]);
+    setStockOpnameLogs([]);
     setEmployees([]);
     setEmployeeAttendance([]);
     setAttendanceSubmissions([]);
@@ -943,6 +1026,7 @@ export default function App() {
       return next;
     });
     setActiveReceipt({ transaction: safeTransaction, mode: 'checkout' });
+    triggerCelebration();
 
     void createTransactionDoc(safeTransaction)
       .then(() => {
@@ -1124,6 +1208,7 @@ export default function App() {
       targetId: req.receiptNo || req.targetId,
       summary: `Setujui & hapus struk ${req.receiptNo} (Rp ${Math.round(req.snapshot.total).toLocaleString('id-ID')}, pemohon: ${req.requestedByName})${updated.ownerNote ? ` · Catatan: ${updated.ownerNote}` : ''}`,
     });
+    triggerCelebration();
     showToast(`Struk ${req.receiptNo} disetujui & dihapus`);
   };
 
@@ -1151,6 +1236,104 @@ export default function App() {
       summary: `Tolak pengajuan hapus struk ${req.receiptNo} (pemohon: ${req.requestedByName})${updated.ownerNote ? ` · Alasan: ${updated.ownerNote}` : ''}`,
     });
     showToast(`Pengajuan hapus struk ${req.receiptNo} ditolak`);
+  };
+
+  // Receipt Edit Approval Workflow (Kasir requests -> Owner approves/rejects atomically)
+  const handleRequestEditTransaction = async (
+    trx: Transaction,
+    proposed: ApprovalRequestTransactionState,
+    reason: string
+  ): Promise<void> => {
+    if (!userProfile || !userProfile.isActive) {
+      throw new Error('Sesi akun tidak aktif. Silakan masuk ulang.');
+    }
+    const created = await createTransactionEditRequestDoc(
+      trx,
+      proposed,
+      reason,
+      menuItems,
+      userProfile
+    );
+    setApprovalRequests((prev) =>
+      [created, ...prev.filter((r) => r.id !== created.id)].sort((a, b) => {
+        if (a.status === 'pending' && b.status !== 'pending') return -1;
+        if (a.status !== 'pending' && b.status === 'pending') return 1;
+        return (b.requestedAt || '').localeCompare(a.requestedAt || '');
+      })
+    );
+    void logAuditEvent(userProfile, {
+      action: 'transaction_edit.request',
+      targetType: 'approvalRequests',
+      targetId: created.receiptNo || created.targetId,
+      summary: `Ajukan edit struk ${created.receiptNo} (Rp ${Math.round(trx.total).toLocaleString('id-ID')} → Rp ${Math.round(created.proposedChanges?.total ?? trx.total).toLocaleString('id-ID')}) · Alasan: ${created.reason}`,
+    });
+    showToast(`Pengajuan edit struk ${created.receiptNo} dikirim ke Owner`);
+  };
+
+  const handleApproveEditRequest = async (
+    req: ApprovalRequest,
+    ownerNote: string
+  ): Promise<void> => {
+    if (!ensureOwnerWritable()) {
+      throw new Error('Aksi ini hanya dapat dilakukan oleh akun Owner.');
+    }
+    const { updatedRequest, updatedTransaction } =
+      await approveTransactionEditRequestAtomic(req, ownerNote, userProfile);
+    setTransactions((prev) => {
+      const next = prev.map((t) =>
+        t.id === updatedTransaction.id ? updatedTransaction : t
+      );
+      saveTransactions(next);
+      return next;
+    });
+    setActiveReceipt((curr) =>
+      curr && curr.transaction.id === updatedTransaction.id
+        ? { ...curr, transaction: updatedTransaction }
+        : curr
+    );
+    setApprovalRequests((prev) =>
+      prev
+        .map((r) => (r.id === updatedRequest.id ? updatedRequest : r))
+        .sort((a, b) => {
+          if (a.status === 'pending' && b.status !== 'pending') return -1;
+          if (a.status !== 'pending' && b.status === 'pending') return 1;
+          return (b.requestedAt || '').localeCompare(a.requestedAt || '');
+        })
+    );
+    void logAuditEvent(userProfile, {
+      action: 'transaction_edit.approve',
+      targetType: 'approvalRequests',
+      targetId: req.receiptNo || req.targetId,
+      summary: `Setujui edit struk ${req.receiptNo} (pemohon: ${req.requestedByName}, Rp ${Math.round(req.beforeSnapshot?.total ?? req.snapshot.total).toLocaleString('id-ID')} → Rp ${Math.round(updatedTransaction.total).toLocaleString('id-ID')})${updatedRequest.ownerNote ? ` · Catatan: ${updatedRequest.ownerNote}` : ''}`,
+    });
+    triggerCelebration();
+    showToast(`Edit struk ${req.receiptNo} disetujui & diterapkan`);
+  };
+
+  const handleRejectEditRequest = async (
+    req: ApprovalRequest,
+    ownerNote: string
+  ): Promise<void> => {
+    if (!ensureOwnerWritable()) {
+      throw new Error('Aksi ini hanya dapat dilakukan oleh akun Owner.');
+    }
+    const updated = await rejectTransactionEditRequestAtomic(req, ownerNote, userProfile);
+    setApprovalRequests((prev) =>
+      prev
+        .map((r) => (r.id === updated.id ? updated : r))
+        .sort((a, b) => {
+          if (a.status === 'pending' && b.status !== 'pending') return -1;
+          if (a.status !== 'pending' && b.status === 'pending') return 1;
+          return (b.requestedAt || '').localeCompare(a.requestedAt || '');
+        })
+    );
+    void logAuditEvent(userProfile, {
+      action: 'transaction_edit.reject',
+      targetType: 'approvalRequests',
+      targetId: req.receiptNo || req.targetId,
+      summary: `Tolak pengajuan edit struk ${req.receiptNo} (pemohon: ${req.requestedByName})${updated.ownerNote ? ` · Alasan: ${updated.ownerNote}` : ''}`,
+    });
+    showToast(`Pengajuan edit struk ${req.receiptNo} ditolak`);
   };
 
   // Menu CRUD handlers (Owner only -> Firestore)
@@ -1685,6 +1868,120 @@ export default function App() {
     }
   };
 
+  // Owner-only Stock Opname CRUD & Session handlers
+  const handleCreateStockItem = async (payload: StockItemPayload): Promise<void> => {
+    if (!ensureOwnerWritable()) {
+      throw new Error('Aksi ini hanya dapat dilakukan oleh akun Owner.');
+    }
+    const created = await createStockItemDoc(payload, userProfile);
+    setStockItems((prev) =>
+      [created, ...prev.filter((i) => i.id !== created.id)].sort((a, b) =>
+        a.name.localeCompare(b.name, 'id')
+      )
+    );
+    void logAuditEvent(userProfile, {
+      action: 'stock_item.create',
+      targetType: 'stockItems',
+      targetId: created.id,
+      summary: `Tambah item stok "${created.name}" (${created.currentStock} ${created.unit})`,
+    });
+    showToast(`Item stok "${created.name}" ditambahkan`);
+  };
+
+  const handleUpdateStockItem = async (
+    existing: StockItem,
+    payload: StockItemPayload
+  ): Promise<void> => {
+    if (!ensureOwnerWritable()) {
+      throw new Error('Aksi ini hanya dapat dilakukan oleh akun Owner.');
+    }
+    const updated = await updateStockItemDoc(existing, payload, userProfile);
+    setStockItems((prev) =>
+      prev
+        .map((i) => (i.id === updated.id ? updated : i))
+        .sort((a, b) => a.name.localeCompare(b.name, 'id'))
+    );
+    void logAuditEvent(userProfile, {
+      action: 'stock_item.update',
+      targetType: 'stockItems',
+      targetId: updated.id,
+      summary: `Edit item stok "${updated.name}" (${updated.currentStock} ${updated.unit})`,
+    });
+    showToast(`Item stok "${updated.name}" diperbarui`);
+  };
+
+  const handleDeleteStockItem = async (itemId: string): Promise<void> => {
+    if (!ensureOwnerWritable()) return;
+    const target = stockItems.find((i) => i.id === itemId);
+    try {
+      await deleteStockItemDoc(itemId, userProfile);
+      setStockItems((prev) => prev.filter((i) => i.id !== itemId));
+      void logAuditEvent(userProfile, {
+        action: 'stock_item.delete',
+        targetType: 'stockItems',
+        targetId: itemId,
+        summary: `Hapus item stok "${target?.name || itemId}"`,
+      });
+      showToast('Item stok dihapus');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : formatFirebaseErrorMessage(error));
+    }
+  };
+
+  const handleSubmitStockOpname = async (
+    payload: StockOpnameSessionPayload
+  ): Promise<void> => {
+    if (!ensureOwnerWritable()) {
+      throw new Error('Aksi ini hanya dapat dilakukan oleh akun Owner.');
+    }
+    const { log, updatedItems } = await submitStockOpnameAtomic(payload, userProfile);
+    const updatedMap = new Map(updatedItems.map((u) => [u.itemId, u]));
+    setStockItems((prev) =>
+      prev.map((item) => {
+        const patch = updatedMap.get(item.id);
+        return patch
+          ? {
+              ...item,
+              currentStock: patch.currentStock,
+              updatedAt: patch.updatedAt,
+              updatedByUid: userProfile?.uid,
+              updatedByName: userProfile?.name || userProfile?.email || 'Owner',
+            }
+          : item;
+      })
+    );
+    setStockOpnameLogs((prev) =>
+      [log, ...prev.filter((l) => l.id !== log.id)].sort((a, b) => {
+        const byDate = (b.date || '').localeCompare(a.date || '');
+        if (byDate !== 0) return byDate;
+        return (b.createdAt || '').localeCompare(a.createdAt || '');
+      })
+    );
+    void logAuditEvent(userProfile, {
+      action: 'stock_opname.create',
+      targetType: 'stockOpnameLogs',
+      targetId: log.id,
+      summary: `Stock opname ${log.date}: ${log.itemCount} item (${log.shortageCount} kurang, ${log.surplusCount} lebih, ${log.matchedCount} pas)${log.note ? ` · ${log.note}` : ''}`,
+    });
+    showToast(`Stock opname ${log.date} disimpan (${log.itemCount} item)`);
+  };
+
+  const handleDeleteStockOpnameLog = async (logId: string): Promise<void> => {
+    if (!ensureOwnerWritable()) return;
+    const target = stockOpnameLogs.find((l) => l.id === logId);
+    try {
+      await deleteStockOpnameLogDoc(logId, userProfile);
+      setStockOpnameLogs((prev) => prev.filter((l) => l.id !== logId));
+      showToast(
+        target
+          ? `Riwayat opname ${target.date} dihapus`
+          : 'Riwayat opname dihapus'
+      );
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : formatFirebaseErrorMessage(error));
+    }
+  };
+
   // Employee & Attendance CRUD handlers (Owner only -> Firestore + local cache)
   const handleRegisterCashier = async (
     payload: CashierRegistrationPayload
@@ -1976,6 +2273,7 @@ export default function App() {
       targetId: submission.id,
       summary: `Setujui absen "${attendanceRecord.employeeName}" (${submission.date}) · Upah Rp ${Math.round(attendanceRecord.total).toLocaleString('id-ID')}`,
     });
+    triggerCelebration();
     showToast(`Absen ${attendanceRecord.employeeName} disetujui & masuk rekap upah`);
   };
 
@@ -2259,23 +2557,45 @@ export default function App() {
     );
   }
 
-  const navItems: { id: AppTab; label: string }[] = isOwnerRole
-    ? [
-        { id: 'dashboard', label: 'Dashboard' },
-        { id: 'kasir', label: 'Kasir' },
-        { id: 'pesanan', label: 'Pesanan' },
-        { id: 'menu', label: 'Menu' },
-        { id: 'dompet', label: 'Dompet' },
-        { id: 'laporan', label: 'Laporan' },
-        { id: 'karyawan', label: 'Karyawan' },
-        { id: 'pengaturan', label: 'Pengaturan' },
-      ]
-    : [
-        { id: 'kasir', label: 'Kasir' },
-        { id: 'pesanan', label: 'Pesanan' },
-        { id: 'karyawan', label: 'Karyawan' },
-        { id: 'pengaturan', label: 'Pengaturan' },
-      ];
+  const kasirNavItems: { id: AppTab; label: string }[] = [
+    { id: 'kasir', label: 'Kasir' },
+    { id: 'pesanan', label: 'Pesanan' },
+    { id: 'karyawan', label: 'Karyawan' },
+    { id: 'pengaturan', label: 'Pengaturan' },
+  ];
+
+  const ownerNavGroups: {
+    id: string;
+    label: string;
+    items: { id: AppTab; label: string; icon: typeof Store }[];
+  }[] = [
+    {
+      id: 'operasional',
+      label: 'Operasional',
+      items: [
+        { id: 'kasir', label: 'Kasir', icon: Store },
+        { id: 'pesanan', label: 'Pesanan', icon: ClipboardList },
+        { id: 'menu', label: 'Menu', icon: UtensilsCrossed },
+      ],
+    },
+    {
+      id: 'keuangan',
+      label: 'Keuangan',
+      items: [
+        { id: 'dompet', label: 'Dompet', icon: Wallet },
+        { id: 'laporan', label: 'Laporan', icon: BarChart3 },
+      ],
+    },
+    {
+      id: 'manajemen',
+      label: 'Manajemen',
+      items: [
+        { id: 'stok', label: 'Stock Opname', icon: Package },
+        { id: 'karyawan', label: 'Karyawan', icon: Users },
+        { id: 'pengaturan', label: 'Pengaturan', icon: Settings },
+      ],
+    },
+  ];
 
   const syncErrorEntries = Object.entries(syncErrors);
   const permissionDeniedCollections = syncErrorEntries
@@ -2351,11 +2671,14 @@ export default function App() {
       >
       {/* Sticky Top Header (3-zone contract) */}
       <header className="no-print sticky top-0 z-40 h-[61px] border-b border-[#E5E7EB] bg-white/95 backdrop-blur-sm print:hidden">
-        <div className="mx-auto flex h-full w-full max-w-[1440px] items-center justify-between gap-4 px-4 sm:gap-8 sm:px-6">
+        <div className="mx-auto flex h-full w-full max-w-[1440px] items-center justify-between gap-3 px-4 sm:gap-5 sm:px-6 lg:gap-8">
           {/* Zone 1: Single-line Brand */}
           <button
             type="button"
-            onClick={() => setActiveTab(isOwnerRole ? 'dashboard' : 'kasir')}
+            onClick={() => {
+              setOpenOwnerNavGroup(null);
+              setActiveTab(isOwnerRole ? 'dashboard' : 'kasir');
+            }}
             className="flex shrink-0 items-center gap-2.5 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0F766E]"
           >
             <SekopLogo className="h-8 w-8 shrink-0" />
@@ -2365,31 +2688,146 @@ export default function App() {
           </button>
 
           {/* Zone 2: Primary navigation tabs (desktop) */}
-          <nav className="pos-scroll hidden items-center gap-3 overflow-x-auto md:flex lg:gap-5 xl:gap-6" aria-label="Navigasi utama">
-            {navItems.map((item) => {
-              const isActive = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setActiveTab(item.id)}
-                  className={`relative flex h-[61px] shrink-0 items-center gap-1.5 whitespace-nowrap px-0.5 text-xs font-semibold transition-colors lg:text-[13px] xl:text-sm ${
-                    isActive
-                      ? 'text-[#0F766E]'
-                      : 'text-[#4B5563] hover:text-[#111827]'
-                  }`}
-                >
-                  <span>{item.label}</span>
-                  {isActive && (
-                    <span
-                      className="absolute right-0 bottom-0 left-0 h-[2px] bg-[#0F766E]"
-                      aria-hidden="true"
-                    />
-                  )}
-                </button>
-              );
-            })}
-          </nav>
+          {isOwnerRole ? (
+            <nav
+              ref={ownerNavRef}
+              className="hidden shrink-0 items-center gap-3.5 md:flex lg:gap-6"
+              aria-label="Navigasi utama owner"
+            >
+              <button
+                type="button"
+                aria-current={activeTab === 'dashboard' ? 'page' : undefined}
+                onClick={() => {
+                  setOpenOwnerNavGroup(null);
+                  setActiveTab('dashboard');
+                }}
+                className={`relative flex h-[61px] shrink-0 items-center gap-1.5 whitespace-nowrap px-1 text-sm font-semibold transition-colors ${
+                  activeTab === 'dashboard'
+                    ? 'text-[#0F766E]'
+                    : 'text-[#4B5563] hover:text-[#111827]'
+                }`}
+              >
+                <span>Dashboard</span>
+                {activeTab === 'dashboard' && (
+                  <span
+                    className="absolute right-0 bottom-0 left-0 h-[2px] bg-[#0F766E]"
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
+
+              {ownerNavGroups.map((group) => {
+                const isGroupOpen = openOwnerNavGroup === group.id;
+                const isGroupActive = group.items.some((sub) => sub.id === activeTab);
+                const isLastGroup = group.id === 'manajemen';
+                return (
+                  <div key={group.id} className="relative">
+                    <button
+                      type="button"
+                      aria-expanded={isGroupOpen}
+                      aria-haspopup="menu"
+                      onClick={() =>
+                        setOpenOwnerNavGroup((prev) =>
+                          prev === group.id ? null : group.id
+                        )
+                      }
+                      className={`relative flex h-[61px] shrink-0 items-center gap-1 whitespace-nowrap px-1 text-sm font-semibold transition-colors lg:gap-1.5 ${
+                        isGroupActive || isGroupOpen
+                          ? 'text-[#0F766E]'
+                          : 'text-[#4B5563] hover:text-[#111827]'
+                      }`}
+                    >
+                      <span>{group.label}</span>
+                      <ChevronDown
+                        className={`h-4 w-4 shrink-0 transition-transform duration-150 ${
+                          isGroupOpen ? 'rotate-180 text-[#0F766E]' : 'text-[#6B7280]'
+                        }`}
+                      />
+                      {isGroupActive && (
+                        <span
+                          className="absolute right-0 bottom-0 left-0 h-[2px] bg-[#0F766E]"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </button>
+
+                    {isGroupOpen && (
+                      <div
+                        role="menu"
+                        aria-label={`Menu ${group.label}`}
+                        className={`animate-sekop-dropdown absolute top-[calc(100%-1px)] z-50 min-w-[205px] rounded-xl border border-[#E5E7EB] bg-white p-1.5 shadow-xl ${
+                          isLastGroup ? 'right-0 lg:right-auto lg:left-0' : 'left-0'
+                        }`}
+                      >
+                        {group.items.map((sub) => {
+                          const SubIcon = sub.icon;
+                          const isSubActive = activeTab === sub.id;
+                          return (
+                            <button
+                              key={sub.id}
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setActiveTab(sub.id);
+                                setOpenOwnerNavGroup(null);
+                              }}
+                              className={`flex min-h-[42px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-semibold transition-colors ${
+                                isSubActive
+                                  ? 'bg-[#F0FDFA] text-[#0F766E]'
+                                  : 'text-[#374151] hover:bg-[#F3F4F6] hover:text-[#111827]'
+                              }`}
+                            >
+                              <SubIcon
+                                className={`h-4 w-4 shrink-0 ${
+                                  isSubActive ? 'text-[#0F766E]' : 'text-[#6B7280]'
+                                }`}
+                              />
+                              <span className="whitespace-nowrap">{sub.label}</span>
+                              {isSubActive && (
+                                <span
+                                  className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-[#0F766E]"
+                                  aria-hidden="true"
+                                />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </nav>
+          ) : (
+            <nav
+              className="hidden items-center gap-5 md:flex lg:gap-7"
+              aria-label="Navigasi utama"
+            >
+              {kasirNavItems.map((item) => {
+                const isActive = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setActiveTab(item.id)}
+                    className={`relative flex h-[61px] shrink-0 items-center gap-1.5 whitespace-nowrap px-0.5 text-sm font-semibold transition-colors ${
+                      isActive
+                        ? 'text-[#0F766E]'
+                        : 'text-[#4B5563] hover:text-[#111827]'
+                    }`}
+                  >
+                    <span>{item.label}</span>
+                    {isActive && (
+                      <span
+                        className="absolute right-0 bottom-0 left-0 h-[2px] bg-[#0F766E]"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          )}
 
           {/* Zone 3: Install button + Active User Name + Connection status + Logout button */}
           <div className="flex shrink-0 items-center gap-2">
@@ -2426,7 +2864,17 @@ export default function App() {
               className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-semibold whitespace-nowrap ${statusMeta.cls}`}
               title={lastSyncError || `Role aktif: ${userProfile?.role ?? '-'}`}
             >
-              {statusMeta.icon}
+              {effectiveConnectionStatus === 'online' ? (
+                <span className="relative flex h-2 w-2 shrink-0 items-center justify-center">
+                  <span
+                    className="animate-sekop-dot-halo absolute inline-flex h-full w-full rounded-full bg-[#10B981]"
+                    aria-hidden="true"
+                  />
+                  <span className="relative inline-flex h-2 w-2 rounded-full bg-[#10B981]" />
+                </span>
+              ) : (
+                statusMeta.icon
+              )}
               <span className="hidden sm:inline">{statusMeta.label}</span>
             </span>
 
@@ -2434,7 +2882,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setActiveTab('pengaturan')}
-                className={`inline-flex h-[36px] w-[36px] items-center justify-center rounded-lg border transition-colors md:hidden ${
+                className={`inline-flex h-[36px] w-[36px] items-center justify-center rounded-lg border transition-all duration-150 active:scale-[0.98] md:hidden ${
                   activeTab === 'pengaturan'
                     ? 'border-[#0F766E] bg-[#F0FDFA] text-[#0F766E]'
                     : 'border-[#E5E7EB] bg-white text-[#4B5563] hover:bg-[#F3F4F6]'
@@ -2448,8 +2896,11 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => void handleSignOut()}
-              className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#E5E7EB] bg-white px-3 text-xs font-semibold text-[#111827] transition-colors hover:bg-[#F3F4F6] active:scale-[0.98]"
+              onClick={() => {
+                setOpenOwnerNavGroup(null);
+                setLogoutConfirmOpen(true);
+              }}
+              className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#E5E7EB] bg-white px-3 text-xs font-semibold text-[#111827] transition-all duration-150 hover:bg-[#F3F4F6] active:scale-[0.98]"
               title={`Logout (${userProfile?.email ?? ''} · ${userProfile?.role ?? '-'})`}
             >
               <LogOut className="h-3.5 w-3.5 text-[#4B5563]" />
@@ -2526,6 +2977,7 @@ export default function App() {
 
       {/* Main Content */}
       <main className="flex flex-1 flex-col">
+        <div key={activeTab} className="animate-sekop-page flex flex-1 flex-col">
         {activeTab === 'dashboard' &&
           (isOwnerRole ? (
             <OwnerDashboardView
@@ -2549,6 +3001,8 @@ export default function App() {
               approvalRequests={approvalRequests}
               onApproveDeleteRequest={handleApproveDeleteRequest}
               onRejectDeleteRequest={handleRejectDeleteRequest}
+              onApproveEditRequest={handleApproveEditRequest}
+              onRejectEditRequest={handleRejectEditRequest}
             />
           ) : (
             <OwnerAccessDenied featureName="Dashboard Owner" userProfile={userProfile} />
@@ -2586,6 +3040,7 @@ export default function App() {
             onUpdateTransaction={handleUpdateTransaction}
             onDeleteTransaction={handleDeleteTransaction}
             onRequestDeleteTransaction={handleRequestDeleteTransaction}
+            onRequestEditTransaction={handleRequestEditTransaction}
           />
         )}
 
@@ -2627,6 +3082,22 @@ export default function App() {
             onDeleteWalletNote={handleDeleteWalletNote}
           />
         )}
+
+        {activeTab === 'stok' &&
+          (isOwnerRole ? (
+            <StockOpnameView
+              stockItems={stockItems}
+              stockOpnameLogs={stockOpnameLogs}
+              userProfile={userProfile}
+              onCreateStockItem={handleCreateStockItem}
+              onUpdateStockItem={handleUpdateStockItem}
+              onDeleteStockItem={handleDeleteStockItem}
+              onSubmitStockOpname={handleSubmitStockOpname}
+              onDeleteStockOpnameLog={handleDeleteStockOpnameLog}
+            />
+          ) : (
+            <OwnerAccessDenied featureName="Stock Opname" userProfile={userProfile} />
+          ))}
 
         {activeTab === 'laporan' && (
           <ReportView
@@ -2697,7 +3168,10 @@ export default function App() {
           ) : (
             <OwnerAccessDenied featureName="Pengaturan" userProfile={userProfile} />
           ))}
+        </div>
       </main>
+
+      <CelebrationBurst burstId={celebrationId} />
 
       {/* Mobile Bottom Navigation Bar */}
       <nav
@@ -2706,7 +3180,7 @@ export default function App() {
       >
         <div
           className={`grid h-16 items-center ${
-            isOwnerRole ? 'grid-cols-7' : 'grid-cols-4'
+            isOwnerRole ? 'grid-cols-8' : 'grid-cols-4'
           }`}
         >
           {isOwnerRole && (
@@ -2770,6 +3244,17 @@ export default function App() {
               >
                 <Wallet className="h-[18px] w-[18px]" />
                 <span className="text-[9px] font-semibold">Dompet</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('stok')}
+                className={`flex h-full flex-col items-center justify-center gap-0.5 transition-colors ${
+                  activeTab === 'stok' ? 'text-[#0F766E]' : 'text-[#6B7280]'
+                }`}
+              >
+                <Package className="h-[18px] w-[18px]" />
+                <span className="text-[9px] font-semibold">Stok</span>
               </button>
 
               <button
@@ -2852,6 +3337,24 @@ export default function App() {
         statusLabel="Foto Tersimpan"
         statusVariant="saved"
         onClose={() => setHeaderAvatarLightboxOpen(false)}
+      />
+
+      {/* Warm Logout Confirmation Modal */}
+      <LogoutConfirmModal
+        open={logoutConfirmOpen && !lockedOwnerActive}
+        userName={userProfile?.name}
+        userRole={userProfile?.role}
+        loading={loggingOut}
+        onCancel={() => {
+          if (!loggingOut) setLogoutConfirmOpen(false);
+        }}
+        onConfirm={() => {
+          if (loggingOut) return;
+          setLoggingOut(true);
+          void handleSignOut().finally(() => {
+            setLoggingOut(false);
+          });
+        }}
       />
 
       {/* Lightweight Toast Notification */}

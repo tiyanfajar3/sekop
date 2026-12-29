@@ -515,7 +515,7 @@ export function ReceiptModal({
     <>
       <div
         id="sekop-receipt-modal-root"
-        className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 print:hidden"
+        className="animate-sekop-backdrop no-print fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 print:hidden"
         role="dialog"
         aria-modal="true"
         aria-labelledby="receipt-modal-title"
@@ -523,7 +523,7 @@ export function ReceiptModal({
       >
       <div
         id="sekop-receipt-modal-panel"
-        className="flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-2xl"
+        className="animate-sekop-modal flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal header */}

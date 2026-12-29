@@ -17,7 +17,13 @@ import {
   AlertCircle,
   Loader2,
 } from 'lucide-react';
-import { ApprovalRequest, MenuItem, Transaction, UserProfile } from '../types';
+import {
+  ApprovalRequest,
+  ApprovalRequestTransactionState,
+  MenuItem,
+  Transaction,
+  UserProfile,
+} from '../types';
 import {
   formatDateOnly,
   formatDateTime,
@@ -28,6 +34,7 @@ import {
 } from '../utils/format';
 import { ConfirmDialog } from './ConfirmDialog';
 import { EditTransactionModal } from './EditTransactionModal';
+import { RequestEditTransactionModal } from './RequestEditTransactionModal';
 import { TablePagination } from './TablePagination';
 
 interface OrdersViewProps {
@@ -39,6 +46,11 @@ interface OrdersViewProps {
   onUpdateTransaction: (transaction: Transaction) => Promise<void> | void;
   onDeleteTransaction: (id: string) => void;
   onRequestDeleteTransaction: (transaction: Transaction, reason: string) => Promise<void>;
+  onRequestEditTransaction: (
+    transaction: Transaction,
+    proposed: ApprovalRequestTransactionState,
+    reason: string
+  ) => Promise<void>;
 }
 
 type OrderDateMode = 'today' | 'date' | 'range' | 'all';
@@ -85,6 +97,7 @@ export function OrdersView({
   onUpdateTransaction,
   onDeleteTransaction,
   onRequestDeleteTransaction,
+  onRequestEditTransaction,
 }: OrdersViewProps) {
   const isOwner = Boolean(
     userProfile && userProfile.isActive && userProfile.role === 'owner'
@@ -126,26 +139,50 @@ export function OrdersView({
   const [requestDeleteError, setRequestDeleteError] = useState<string | null>(null);
   const [submittingDeleteRequest, setSubmittingDeleteRequest] = useState<boolean>(false);
 
-  // Lookup maps for delete approval status per transaction
-  const { pendingDeleteByTrxId, latestRejectedDeleteByTrxId } = useMemo(() => {
-    const pendingMap = new Map<string, ApprovalRequest>();
-    const rejectedMap = new Map<string, ApprovalRequest>();
+  // Kasir edit request modal state
+  const [requestEditTarget, setRequestEditTarget] = useState<Transaction | null>(null);
+
+  // Lookup maps for delete & edit approval status per transaction
+  const {
+    pendingDeleteByTrxId,
+    latestRejectedDeleteByTrxId,
+    pendingEditByTrxId,
+    latestRejectedEditByTrxId,
+  } = useMemo(() => {
+    const pendingDelMap = new Map<string, ApprovalRequest>();
+    const rejectedDelMap = new Map<string, ApprovalRequest>();
+    const pendingEditMap = new Map<string, ApprovalRequest>();
+    const rejectedEditMap = new Map<string, ApprovalRequest>();
+
     for (const req of approvalRequests) {
-      if (req.type !== 'delete_transaction' || !req.targetId) continue;
-      if (req.status === 'pending') {
-        if (!pendingMap.has(req.targetId)) {
-          pendingMap.set(req.targetId, req);
+      if (!req.targetId) continue;
+      if (req.type === 'delete_transaction') {
+        if (req.status === 'pending') {
+          if (!pendingDelMap.has(req.targetId)) pendingDelMap.set(req.targetId, req);
+        } else if (req.status === 'rejected') {
+          const existing = rejectedDelMap.get(req.targetId);
+          const existingTime = existing?.reviewedAt || existing?.requestedAt || '';
+          const currTime = req.reviewedAt || req.requestedAt || '';
+          if (!existing || currTime > existingTime) rejectedDelMap.set(req.targetId, req);
         }
-      } else if (req.status === 'rejected') {
-        const existing = rejectedMap.get(req.targetId);
-        const existingTime = existing?.reviewedAt || existing?.requestedAt || '';
-        const currTime = req.reviewedAt || req.requestedAt || '';
-        if (!existing || currTime > existingTime) {
-          rejectedMap.set(req.targetId, req);
+      } else if (req.type === 'edit_transaction') {
+        if (req.status === 'pending') {
+          if (!pendingEditMap.has(req.targetId)) pendingEditMap.set(req.targetId, req);
+        } else if (req.status === 'rejected') {
+          const existing = rejectedEditMap.get(req.targetId);
+          const existingTime = existing?.reviewedAt || existing?.requestedAt || '';
+          const currTime = req.reviewedAt || req.requestedAt || '';
+          if (!existing || currTime > existingTime) rejectedEditMap.set(req.targetId, req);
         }
       }
     }
-    return { pendingDeleteByTrxId: pendingMap, latestRejectedDeleteByTrxId: rejectedMap };
+
+    return {
+      pendingDeleteByTrxId: pendingDelMap,
+      latestRejectedDeleteByTrxId: rejectedDelMap,
+      pendingEditByTrxId: pendingEditMap,
+      latestRejectedEditByTrxId: rejectedEditMap,
+    };
   }, [approvalRequests]);
 
   // Close detail modal on Escape
@@ -674,6 +711,8 @@ export function OrdersView({
                   const totalQty = trx.items.reduce((sum, i) => sum + i.qty, 0);
                   const pendingDelReq = pendingDeleteByTrxId.get(trx.id);
                   const rejectedDelReq = latestRejectedDeleteByTrxId.get(trx.id);
+                  const pendingEditReq = pendingEditByTrxId.get(trx.id);
+                  const rejectedEditReq = latestRejectedEditByTrxId.get(trx.id);
                   return (
                     <tr key={trx.id} className="align-top transition-colors hover:bg-[#F9FAFB]">
                       <td className="whitespace-nowrap px-4 py-3.5">
@@ -688,23 +727,46 @@ export function OrdersView({
                         <div className="mt-0.5 text-[11px] text-[#6B7280] tabular-nums">
                           {formatDateTime(trx.createdAt)}
                         </div>
-                        {pendingDelReq && (
-                          <div className="mt-1 inline-flex items-center gap-1 rounded border border-[#FCD34D] bg-[#FFFBEB] px-1.5 py-0.5 text-[10px] font-bold text-[#92400E]">
-                            <Clock className="h-3 w-3 shrink-0" />
-                            <span>Menunggu Persetujuan Hapus</span>
-                          </div>
-                        )}
-                        {!pendingDelReq && rejectedDelReq && (
-                          <div
-                            className="mt-1 inline-flex items-center gap-1 rounded border border-[#E5E7EB] bg-[#F3F4F6] px-1.5 py-0.5 text-[10px] font-semibold text-[#4B5563]"
-                            title={
-                              rejectedDelReq.ownerNote
-                                ? `Alasan Owner: ${rejectedDelReq.ownerNote}`
-                                : 'Pengajuan hapus sebelumnya ditolak Owner'
-                            }
-                          >
-                            <AlertCircle className="h-3 w-3 shrink-0" />
-                            <span>Pengajuan Hapus Ditolak</span>
+                        {(pendingEditReq || pendingDelReq || rejectedEditReq || rejectedDelReq) && (
+                          <div className="mt-1 flex flex-col items-start gap-1">
+                            {pendingEditReq && (
+                              <div className="inline-flex items-center gap-1 rounded border border-[#93C5FD] bg-[#EFF6FF] px-1.5 py-0.5 text-[10px] font-bold text-[#1D4ED8]">
+                                <Clock className="h-3 w-3 shrink-0" />
+                                <span>Menunggu Persetujuan Edit</span>
+                              </div>
+                            )}
+                            {pendingDelReq && (
+                              <div className="inline-flex items-center gap-1 rounded border border-[#FCD34D] bg-[#FFFBEB] px-1.5 py-0.5 text-[10px] font-bold text-[#92400E]">
+                                <Clock className="h-3 w-3 shrink-0" />
+                                <span>Menunggu Persetujuan Hapus</span>
+                              </div>
+                            )}
+                            {!pendingEditReq && rejectedEditReq && (
+                              <div
+                                className="inline-flex items-center gap-1 rounded border border-[#E5E7EB] bg-[#F3F4F6] px-1.5 py-0.5 text-[10px] font-semibold text-[#4B5563]"
+                                title={
+                                  rejectedEditReq.ownerNote
+                                    ? `Alasan Owner: ${rejectedEditReq.ownerNote}`
+                                    : 'Pengajuan edit sebelumnya ditolak Owner'
+                                }
+                              >
+                                <AlertCircle className="h-3 w-3 shrink-0" />
+                                <span>Pengajuan Edit Ditolak</span>
+                              </div>
+                            )}
+                            {!pendingDelReq && rejectedDelReq && (
+                              <div
+                                className="inline-flex items-center gap-1 rounded border border-[#E5E7EB] bg-[#F3F4F6] px-1.5 py-0.5 text-[10px] font-semibold text-[#4B5563]"
+                                title={
+                                  rejectedDelReq.ownerNote
+                                    ? `Alasan Owner: ${rejectedDelReq.ownerNote}`
+                                    : 'Pengajuan hapus sebelumnya ditolak Owner'
+                                }
+                              >
+                                <AlertCircle className="h-3 w-3 shrink-0" />
+                                <span>Pengajuan Hapus Ditolak</span>
+                              </div>
+                            )}
                           </div>
                         )}
                       </td>
@@ -801,24 +863,44 @@ export function OrdersView({
                               </button>
                             </>
                           ) : (
-                            <button
-                              type="button"
-                              disabled={Boolean(pendingDelReq)}
-                              onClick={() => openRequestDeleteModal(trx)}
-                              className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 text-xs font-semibold transition-colors ${
-                                pendingDelReq
-                                  ? 'cursor-not-allowed border-[#FCD34D] bg-[#FFFBEB] text-[#92400E] opacity-80'
-                                  : 'border-[#FECACA] bg-white text-[#B91C1C] hover:bg-[#FEF2F2]'
-                              }`}
-                              title={
-                                pendingDelReq
-                                  ? 'Menunggu persetujuan Owner untuk dihapus'
-                                  : 'Ajukan penghapusan struk ke Owner'
-                              }
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                              <span>{pendingDelReq ? 'Diajukan' : 'Ajukan Hapus'}</span>
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                disabled={Boolean(pendingEditReq)}
+                                onClick={() => setRequestEditTarget(trx)}
+                                className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 text-xs font-semibold transition-colors ${
+                                  pendingEditReq
+                                    ? 'cursor-not-allowed border-[#93C5FD] bg-[#EFF6FF] text-[#1D4ED8] opacity-80'
+                                    : 'border-[#BFDBFE] bg-white text-[#1D4ED8] hover:bg-[#EFF6FF]'
+                                }`}
+                                title={
+                                  pendingEditReq
+                                    ? 'Menunggu persetujuan Owner untuk diedit'
+                                    : 'Ajukan perubahan struk ke Owner'
+                                }
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                                <span>{pendingEditReq ? 'Edit Diajukan' : 'Ajukan Edit'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={Boolean(pendingDelReq)}
+                                onClick={() => openRequestDeleteModal(trx)}
+                                className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 text-xs font-semibold transition-colors ${
+                                  pendingDelReq
+                                    ? 'cursor-not-allowed border-[#FCD34D] bg-[#FFFBEB] text-[#92400E] opacity-80'
+                                    : 'border-[#FECACA] bg-white text-[#B91C1C] hover:bg-[#FEF2F2]'
+                                }`}
+                                title={
+                                  pendingDelReq
+                                    ? 'Menunggu persetujuan Owner untuk dihapus'
+                                    : 'Ajukan penghapusan struk ke Owner'
+                                }
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                <span>{pendingDelReq ? 'Diajukan' : 'Ajukan Hapus'}</span>
+                              </button>
+                            </>
                           )}
                         </div>
                       </td>
@@ -863,6 +945,8 @@ export function OrdersView({
             const totalQty = trx.items.reduce((sum, i) => sum + i.qty, 0);
             const pendingDelReq = pendingDeleteByTrxId.get(trx.id);
             const rejectedDelReq = latestRejectedDeleteByTrxId.get(trx.id);
+            const pendingEditReq = pendingEditByTrxId.get(trx.id);
+            const rejectedEditReq = latestRejectedEditByTrxId.get(trx.id);
             return (
               <div key={trx.id} className="rounded-xl border border-[#E5E7EB] bg-white p-4">
                 <div className="flex items-start justify-between gap-2">
@@ -874,10 +958,29 @@ export function OrdersView({
                           Backdate
                         </span>
                       )}
+                      {pendingEditReq && (
+                        <span className="inline-flex items-center gap-1 rounded border border-[#93C5FD] bg-[#EFF6FF] px-1.5 py-0.5 font-sans text-[10px] font-bold text-[#1D4ED8]">
+                          <Clock className="h-3 w-3" />
+                          Menunggu Persetujuan Edit
+                        </span>
+                      )}
                       {pendingDelReq && (
                         <span className="inline-flex items-center gap-1 rounded border border-[#FCD34D] bg-[#FFFBEB] px-1.5 py-0.5 font-sans text-[10px] font-bold text-[#92400E]">
                           <Clock className="h-3 w-3" />
                           Menunggu Persetujuan Hapus
+                        </span>
+                      )}
+                      {!pendingEditReq && rejectedEditReq && (
+                        <span
+                          className="inline-flex items-center gap-1 rounded border border-[#E5E7EB] bg-[#F3F4F6] px-1.5 py-0.5 font-sans text-[10px] font-semibold text-[#4B5563]"
+                          title={
+                            rejectedEditReq.ownerNote
+                              ? `Alasan Owner: ${rejectedEditReq.ownerNote}`
+                              : 'Pengajuan edit sebelumnya ditolak Owner'
+                          }
+                        >
+                          <AlertCircle className="h-3 w-3" />
+                          Pengajuan Edit Ditolak
                         </span>
                       )}
                       {!pendingDelReq && rejectedDelReq && (
@@ -947,7 +1050,7 @@ export function OrdersView({
                   )}
                 </ul>
 
-                <div className="mt-3 flex items-center gap-2">
+                <div className="mt-3 flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => setDetailTarget(trx)}
@@ -984,19 +1087,34 @@ export function OrdersView({
                       </button>
                     </>
                   ) : (
-                    <button
-                      type="button"
-                      disabled={Boolean(pendingDelReq)}
-                      onClick={() => openRequestDeleteModal(trx)}
-                      className={`inline-flex min-h-[40px] items-center justify-center gap-1 rounded-lg border px-2.5 text-xs font-semibold ${
-                        pendingDelReq
-                          ? 'cursor-not-allowed border-[#FCD34D] bg-[#FFFBEB] text-[#92400E] opacity-80'
-                          : 'border-[#FECACA] bg-white text-[#B91C1C] active:bg-[#FEF2F2]'
-                      }`}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      <span>{pendingDelReq ? 'Diajukan' : 'Ajukan Hapus'}</span>
-                    </button>
+                    <div className="flex w-full items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={Boolean(pendingEditReq)}
+                        onClick={() => setRequestEditTarget(trx)}
+                        className={`inline-flex min-h-[38px] flex-1 items-center justify-center gap-1 rounded-lg border px-2.5 text-xs font-semibold ${
+                          pendingEditReq
+                            ? 'cursor-not-allowed border-[#93C5FD] bg-[#EFF6FF] text-[#1D4ED8] opacity-80'
+                            : 'border-[#BFDBFE] bg-white text-[#1D4ED8] active:bg-[#EFF6FF]'
+                        }`}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        <span>{pendingEditReq ? 'Edit Diajukan' : 'Ajukan Edit'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(pendingDelReq)}
+                        onClick={() => openRequestDeleteModal(trx)}
+                        className={`inline-flex min-h-[38px] flex-1 items-center justify-center gap-1 rounded-lg border px-2.5 text-xs font-semibold ${
+                          pendingDelReq
+                            ? 'cursor-not-allowed border-[#FCD34D] bg-[#FFFBEB] text-[#92400E] opacity-80'
+                            : 'border-[#FECACA] bg-white text-[#B91C1C] active:bg-[#FEF2F2]'
+                        }`}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>{pendingDelReq ? 'Diajukan' : 'Ajukan Hapus'}</span>
+                      </button>
+                    </div>
                   )}
                 </div>
               </div>
@@ -1025,14 +1143,14 @@ export function OrdersView({
       {/* Order Detail Modal (Read-only for Kasir & Owner) */}
       {detailTarget && (
         <div
-          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          className="animate-sekop-backdrop no-print fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="order-detail-title"
           onClick={() => setDetailTarget(null)}
         >
           <div
-            className="flex max-h-[90vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-2xl"
+            className="animate-sekop-modal flex max-h-[90vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3 border-b border-[#E5E7EB] px-5 py-4">
@@ -1263,10 +1381,21 @@ export function OrdersView({
         />
       )}
 
+      {/* Kasir Request Edit Transaction Modal */}
+      {!isOwner && (
+        <RequestEditTransactionModal
+          transaction={requestEditTarget}
+          menuItems={menuItems}
+          userProfile={userProfile}
+          onSubmit={onRequestEditTransaction}
+          onClose={() => setRequestEditTarget(null)}
+        />
+      )}
+
       {/* Kasir Request Delete Transaction Modal */}
       {!isOwner && requestDeleteTarget && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          className="animate-sekop-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="request-delete-title"
@@ -1275,7 +1404,7 @@ export function OrdersView({
           }}
         >
           <div
-            className="w-full max-w-md rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-2xl sm:p-6"
+            className="animate-sekop-modal w-full max-w-md rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-2xl sm:p-6"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">

@@ -513,13 +513,13 @@ export function AttendanceApprovalSection({
       {/* Selfie Preview Lightbox */}
       {lightboxSub && (
         <div
-          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 print:hidden"
+          className="animate-sekop-backdrop no-print fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 print:hidden"
           role="dialog"
           aria-modal="true"
           onClick={() => setLightboxSub(null)}
         >
           <div
-            className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
+            className="animate-sekop-modal w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-[#E5E7EB] px-4 py-3">
@@ -559,14 +559,14 @@ export function AttendanceApprovalSection({
       {/* Approve Modal */}
       {approveTarget && (
         <div
-          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 print:hidden"
+          className="animate-sekop-backdrop no-print fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 print:hidden"
           role="dialog"
           aria-modal="true"
           aria-labelledby="approve-sub-title"
           onClick={() => !processing && setApproveTarget(null)}
         >
           <div
-            className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[#E5E7EB] bg-white p-6 shadow-2xl"
+            className="animate-sekop-modal max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[#E5E7EB] bg-white p-6 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
@@ -730,7 +730,7 @@ export function AttendanceApprovalSection({
                 type="button"
                 disabled={processing || employees.length === 0}
                 onClick={() => void handleConfirmApprove()}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#0F766E] px-5 text-xs font-bold text-white hover:bg-[#115E59] disabled:opacity-60"
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#0F766E] px-5 text-xs font-bold text-white transition-all duration-150 hover:bg-[#115E59] active:scale-[0.98] disabled:opacity-60"
               >
                 <Check className="h-4 w-4" />
                 <span>{processing ? 'Memproses...' : 'Setujui & Sinkron Upah'}</span>
@@ -743,13 +743,13 @@ export function AttendanceApprovalSection({
       {/* Reject Modal */}
       {rejectTarget && (
         <div
-          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 print:hidden"
+          className="animate-sekop-backdrop no-print fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 print:hidden"
           role="dialog"
           aria-modal="true"
           onClick={() => !processing && setRejectTarget(null)}
         >
           <div
-            className="w-full max-w-md rounded-2xl border border-[#E5E7EB] bg-white p-6 shadow-2xl"
+            className="animate-sekop-modal w-full max-w-md rounded-2xl border border-[#E5E7EB] bg-white p-6 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <h3 className="font-display text-lg font-bold text-[#111827]">

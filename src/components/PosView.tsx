@@ -819,7 +819,7 @@ export function PosView({
           type="button"
           onClick={handleCheckout}
           disabled={!canCheckout}
-          className={`flex min-h-[50px] w-full items-center justify-center gap-2 rounded-xl px-5 text-sm font-bold text-white transition-colors active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-[#E5E7EB] disabled:text-[#9CA3AF] ${
+          className={`flex min-h-[50px] w-full items-center justify-center gap-2 rounded-xl px-5 text-sm font-bold text-white transition-all duration-150 hover:shadow-md active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-[#E5E7EB] disabled:text-[#9CA3AF] disabled:hover:shadow-none ${
             useBackdate
               ? 'bg-[#B45309] hover:bg-[#92400E]'
               : 'bg-[#0F766E] hover:bg-[#115E59]'
@@ -1020,7 +1020,7 @@ export function PosView({
           <button
             type="button"
             onClick={() => setMobileCartOpen(true)}
-            className="flex min-h-[52px] w-full items-center justify-between rounded-xl bg-[#111827] px-4 text-white shadow-lg active:scale-[0.98]"
+            className="flex min-h-[52px] w-full items-center justify-between rounded-xl bg-[#111827] px-4 text-white shadow-lg transition-all duration-150 active:scale-[0.98]"
           >
             <div className="flex items-center gap-2.5">
               <ShoppingBag className="h-4 w-4 text-[#5EEAD4]" />
@@ -1039,14 +1039,14 @@ export function PosView({
       {/* Mobile Slide-Up Bottom Sheet */}
       {mobileCartOpen && (
         <div
-          className="no-print fixed inset-0 z-50 flex flex-col justify-end bg-black/50 lg:hidden"
+          className="animate-sekop-backdrop no-print fixed inset-0 z-50 flex flex-col justify-end bg-black/50 lg:hidden"
           onClick={() => setMobileCartOpen(false)}
           role="dialog"
           aria-modal="true"
           aria-label="Keranjang dan Pembayaran"
         >
           <div
-            className="flex max-h-[90vh] flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl"
+            className="animate-sekop-modal flex max-h-[90vh] flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex justify-center pt-2.5 pb-1">

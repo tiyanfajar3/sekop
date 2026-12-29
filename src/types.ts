@@ -4,6 +4,7 @@ export type AppTab =
   | 'pesanan'
   | 'menu'
   | 'dompet'
+  | 'stok'
   | 'laporan'
   | 'karyawan'
   | 'pengaturan';
@@ -308,7 +309,47 @@ export interface OwnerNote {
   updatedByName: string;
 }
 
-export type ApprovalRequestType = 'delete_transaction';
+export type StockUnit = 'pcs' | 'gr' | 'pack' | 'box' | 'ml' | 'liter';
+
+export interface StockItem {
+  id: string;
+  name: string;
+  category: string;
+  unit: StockUnit;
+  currentStock: number;
+  minStock: number | null;
+  note: string;
+  createdAt: string;
+  updatedAt: string;
+  updatedByUid?: string;
+  updatedByName?: string;
+}
+
+export interface StockOpnameEntry {
+  itemId: string;
+  itemName: string;
+  unit: StockUnit;
+  systemStock: number;
+  physicalStock: number;
+  diff: number;
+  note?: string;
+}
+
+export interface StockOpnameLog {
+  id: string;
+  date: string; // YYYY-MM-DD
+  note: string;
+  entries: StockOpnameEntry[];
+  itemCount: number;
+  shortageCount: number;
+  surplusCount: number;
+  matchedCount: number;
+  createdAt: string;
+  createdByUid: string;
+  createdByName: string;
+}
+
+export type ApprovalRequestType = 'delete_transaction' | 'edit_transaction';
 
 export type ApprovalRequestStatus = 'pending' | 'approved' | 'rejected';
 
@@ -320,6 +361,19 @@ export interface ApprovalRequestSnapshot {
   itemCount?: number;
 }
 
+export interface ApprovalRequestTransactionState {
+  customerName: string;
+  note: string;
+  paymentMethod: PaymentMethod;
+  items: TransactionItem[];
+  total: number;
+  paid: number;
+  change: number;
+  createdAt: string;
+  isBackdated?: boolean;
+  recordedAt?: string | null;
+}
+
 export interface ApprovalRequest {
   id: string;
   type: ApprovalRequestType;
@@ -327,6 +381,8 @@ export interface ApprovalRequest {
   targetId: string;
   receiptNo: string;
   snapshot: ApprovalRequestSnapshot;
+  beforeSnapshot?: ApprovalRequestTransactionState | null;
+  proposedChanges?: ApprovalRequestTransactionState | null;
   reason: string;
   requestedByUid: string;
   requestedByName: string;
@@ -348,6 +404,9 @@ export type AuditAction =
   | 'transaction_delete.request'
   | 'transaction_delete.approve'
   | 'transaction_delete.reject'
+  | 'transaction_edit.request'
+  | 'transaction_edit.approve'
+  | 'transaction_edit.reject'
   | 'menu.create'
   | 'menu.update'
   | 'menu.delete'
@@ -370,6 +429,10 @@ export type AuditAction =
   | 'owner_note.create'
   | 'owner_note.update'
   | 'owner_note.delete'
+  | 'stock_item.create'
+  | 'stock_item.update'
+  | 'stock_item.delete'
+  | 'stock_opname.create'
   | 'attendance.submit'
   | 'attendance_resubmitted'
   | 'attendance.approve'

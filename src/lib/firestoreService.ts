@@ -25,6 +25,7 @@ import {
   AppSettingsDoc,
   ApprovalRequest,
   ApprovalRequestStatus,
+  ApprovalRequestTransactionState,
   AttendanceRejectionHistoryItem,
   AttendanceSettings,
   AttendanceSubmission,
@@ -39,10 +40,16 @@ import {
   MenuItem,
   OwnerNote,
   OwnerNoteStatus,
+  PaymentMethod,
   SecuritySettings,
   SocialLinkItem,
   SocialPlatform,
+  StockItem,
+  StockOpnameEntry,
+  StockOpnameLog,
+  StockUnit,
   Transaction,
+  TransactionItem,
   UserProfile,
   UserRole,
   WalletItem,
@@ -70,6 +77,8 @@ export const COLLECTIONS = {
   WALLET_MUTATIONS: 'walletMutations',
   WALLET_NOTES: 'walletNotes',
   OWNER_NOTES: 'ownerNotes',
+  STOCK_ITEMS: 'stockItems',
+  STOCK_OPNAME_LOGS: 'stockOpnameLogs',
   APPROVAL_REQUESTS: 'approvalRequests',
   EMPLOYEES: 'employees',
   EMPLOYEE_ATTENDANCE: 'employeeAttendance',
@@ -2785,13 +2794,95 @@ export async function verifyOwnerPasswordForUnlock(
   }
 }
 
-// ---------- Transaction Delete Approval Requests (approvalRequests/{requestId}) ----------
+// ---------- Transaction Approval Requests: Delete & Edit (approvalRequests/{requestId}) ----------
+
+function normalizeApprovalTxState(
+  raw: unknown,
+  fallbackCreatedAt: string
+): ApprovalRequestTransactionState | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Partial<ApprovalRequestTransactionState>;
+  const paymentMethod: PaymentMethod =
+    obj.paymentMethod === 'qris' || obj.paymentMethod === 'transfer'
+      ? obj.paymentMethod
+      : 'cash';
+  const rawItems = Array.isArray(obj.items) ? obj.items : [];
+  const items: TransactionItem[] = rawItems
+    .filter((i): i is TransactionItem => Boolean(i && typeof i === 'object'))
+    .map((item) => {
+      const qty = Math.max(1, Math.floor(Number(item.qty) || 1));
+      const unitPrice = Math.max(
+        0,
+        Math.round(
+          typeof item.unitPrice === 'number' && Number.isFinite(item.unitPrice)
+            ? item.unitPrice
+            : Number(item.price) || 0
+        )
+      );
+      const fee =
+        typeof item.fee === 'number' && Number.isFinite(item.fee) && item.fee > 0
+          ? Math.round(item.fee)
+          : undefined;
+      return {
+        menuId: typeof item.menuId === 'string' ? item.menuId : '',
+        name: typeof item.name === 'string' ? item.name : 'Menu',
+        category: typeof item.category === 'string' ? item.category : 'Umum',
+        price: unitPrice,
+        unitPrice,
+        ...(typeof item.originalPrice === 'number' && Number.isFinite(item.originalPrice)
+          ? { originalPrice: Math.round(item.originalPrice) }
+          : {}),
+        ...(typeof item.masterPrice === 'number' && Number.isFinite(item.masterPrice)
+          ? { masterPrice: Math.round(item.masterPrice) }
+          : {}),
+        qty,
+        subtotal: qty * unitPrice,
+        ...(fee ? { fee } : {}),
+        ...(item.priceOverride ? { priceOverride: true } : {}),
+        ...(item.priceOverridden ? { priceOverridden: true } : {}),
+        ...(typeof item.priceOverrideReason === 'string' && item.priceOverrideReason.trim()
+          ? { priceOverrideReason: item.priceOverrideReason.trim() }
+          : {}),
+      };
+    });
+  const computedTotal = items.reduce((sum, i) => sum + i.subtotal, 0);
+  const total =
+    items.length > 0
+      ? computedTotal
+      : typeof obj.total === 'number' && Number.isFinite(obj.total) && obj.total >= 0
+        ? Math.round(obj.total)
+        : 0;
+  const rawPaid =
+    typeof obj.paid === 'number' && Number.isFinite(obj.paid) && obj.paid >= 0
+      ? Math.round(obj.paid)
+      : total;
+  const paid = paymentMethod === 'cash' ? rawPaid : total;
+  const change = paymentMethod === 'cash' ? paid - total : 0;
+
+  return {
+    customerName:
+      typeof obj.customerName === 'string' && obj.customerName.trim()
+        ? obj.customerName.trim()
+        : 'Umum',
+    note: typeof obj.note === 'string' ? obj.note.trim() : '',
+    paymentMethod,
+    items,
+    total,
+    paid,
+    change,
+    createdAt: typeof obj.createdAt === 'string' ? obj.createdAt : fallbackCreatedAt,
+    isBackdated: Boolean(obj.isBackdated),
+    recordedAt: typeof obj.recordedAt === 'string' ? obj.recordedAt : null,
+  };
+}
 
 function normalizeApprovalRequest(
   id: string,
   raw: Partial<ApprovalRequest>
 ): ApprovalRequest {
   const nowIso = new Date().toISOString();
+  const type: ApprovalRequest['type'] =
+    raw.type === 'edit_transaction' ? 'edit_transaction' : 'delete_transaction';
   const status: ApprovalRequestStatus =
     raw.status === 'approved'
       ? 'approved'
@@ -2799,14 +2890,17 @@ function normalizeApprovalRequest(
         ? 'rejected'
         : 'pending';
   const rawSnap = (raw.snapshot ?? {}) as Partial<ApprovalRequest['snapshot']>;
-  const paymentMethod =
+  const paymentMethod: PaymentMethod =
     rawSnap.paymentMethod === 'qris' || rawSnap.paymentMethod === 'transfer'
       ? rawSnap.paymentMethod
       : 'cash';
 
+  const beforeSnapshot = normalizeApprovalTxState(raw.beforeSnapshot, nowIso);
+  const proposedChanges = normalizeApprovalTxState(raw.proposedChanges, nowIso);
+
   return {
     id,
-    type: 'delete_transaction',
+    type,
     status,
     targetId: typeof raw.targetId === 'string' ? raw.targetId : '',
     receiptNo: typeof raw.receiptNo === 'string' ? raw.receiptNo : '-',
@@ -2814,18 +2908,29 @@ function normalizeApprovalRequest(
       total:
         typeof rawSnap.total === 'number' && Number.isFinite(rawSnap.total)
           ? rawSnap.total
-          : 0,
-      paymentMethod,
+          : beforeSnapshot?.total ?? 0,
+      paymentMethod: rawSnap.paymentMethod ? paymentMethod : beforeSnapshot?.paymentMethod ?? 'cash',
       customerName:
         typeof rawSnap.customerName === 'string' && rawSnap.customerName.trim()
           ? rawSnap.customerName.trim()
-          : 'Umum',
-      createdAt: typeof rawSnap.createdAt === 'string' ? rawSnap.createdAt : nowIso,
+          : beforeSnapshot?.customerName ?? 'Umum',
+      createdAt:
+        typeof rawSnap.createdAt === 'string'
+          ? rawSnap.createdAt
+          : beforeSnapshot?.createdAt ?? nowIso,
       itemCount:
         typeof rawSnap.itemCount === 'number' && Number.isFinite(rawSnap.itemCount)
           ? rawSnap.itemCount
-          : undefined,
+          : beforeSnapshot
+            ? beforeSnapshot.items.reduce((sum, i) => sum + i.qty, 0)
+            : undefined,
     },
+    ...(type === 'edit_transaction'
+      ? {
+          beforeSnapshot,
+          proposedChanges,
+        }
+      : {}),
     reason: typeof raw.reason === 'string' ? raw.reason.trim() : '',
     requestedByUid: typeof raw.requestedByUid === 'string' ? raw.requestedByUid : '',
     requestedByName:
@@ -3046,4 +3151,741 @@ export async function rejectTransactionDeleteRequestAtomic(
     );
   }
 }
+
+export async function createTransactionEditRequestDoc(
+  trx: Transaction,
+  proposed: ApprovalRequestTransactionState,
+  reason: string,
+  menuItems: MenuItem[],
+  actor: UserProfile | null | undefined
+): Promise<ApprovalRequest> {
+  const staff = assertActiveStaff(actor, 'mengajukan edit struk');
+  const cleanReason = reason.trim().slice(0, 400);
+  if (cleanReason.length < 5) {
+    throw new Error('Alasan perubahan struk wajib diisi (minimal 5 karakter).');
+  }
+  if (!Array.isArray(proposed.items) || proposed.items.length === 0) {
+    throw new Error('Minimal harus ada 1 item pada pengajuan edit struk.');
+  }
+
+  // Strictly lock item prices to existing transaction snapshot or official master catalog
+  const existingItemPriceMap = new Map<string, TransactionItem>();
+  for (const item of trx.items) {
+    existingItemPriceMap.set(item.menuId, item);
+  }
+  const catalogById = new Map<string, MenuItem>();
+  for (const m of menuItems) {
+    catalogById.set(m.id, m);
+  }
+
+  const sanitizedProposedItems: TransactionItem[] = proposed.items.map((item) => {
+    const qty = Math.max(1, Math.floor(Number(item.qty) || 1));
+    const existing = existingItemPriceMap.get(item.menuId);
+    const master = catalogById.get(item.menuId);
+
+    // Kasir CANNOT override unit price freely: lock to existing receipt snapshot or master catalog
+    const lockedPrice = existing
+      ? Math.max(
+          0,
+          Math.round(
+            typeof existing.unitPrice === 'number' && Number.isFinite(existing.unitPrice)
+              ? existing.unitPrice
+              : existing.price
+          )
+        )
+      : master
+        ? Math.max(0, Math.round(master.price))
+        : (() => {
+            throw new Error(`Menu "${item.name}" tidak ditemukan di katalog resmi.`);
+          })();
+
+    const feeRaw = existing?.fee ?? master?.fee;
+    const fee =
+      typeof feeRaw === 'number' && Number.isFinite(feeRaw) && feeRaw > 0
+        ? Math.round(feeRaw)
+        : undefined;
+    const originalPrice =
+      typeof existing?.originalPrice === 'number' && Number.isFinite(existing.originalPrice)
+        ? Math.round(existing.originalPrice)
+        : master
+          ? Math.round(master.price)
+          : lockedPrice;
+    const masterPrice = master ? Math.round(master.price) : lockedPrice;
+
+    return {
+      menuId: item.menuId,
+      name: existing?.name || master?.name || item.name,
+      category: existing?.category || master?.category || item.category || 'Umum',
+      price: lockedPrice,
+      unitPrice: lockedPrice,
+      originalPrice,
+      masterPrice,
+      qty,
+      subtotal: qty * lockedPrice,
+      ...(fee ? { fee } : {}),
+      ...(existing?.priceOverride ? { priceOverride: true } : {}),
+      ...(existing?.priceOverridden ? { priceOverridden: true } : {}),
+      ...(existing?.priceOverrideReason
+        ? { priceOverrideReason: existing.priceOverrideReason }
+        : {}),
+    };
+  });
+
+  const nextTotal = sanitizedProposedItems.reduce((sum, i) => sum + i.subtotal, 0);
+  if (nextTotal <= 0) {
+    throw new Error('Total transaksi baru harus lebih dari Rp 0.');
+  }
+
+  const nextMethod: PaymentMethod =
+    proposed.paymentMethod === 'qris' || proposed.paymentMethod === 'transfer'
+      ? proposed.paymentMethod
+      : 'cash';
+  const nextPaid =
+    nextMethod === 'cash'
+      ? Math.max(0, Math.round(Number(proposed.paid) || 0))
+      : nextTotal;
+  if (nextMethod === 'cash' && nextPaid < nextTotal) {
+    throw new Error('Uang diterima kurang dari total tagihan baru.');
+  }
+
+  const nowIso = new Date().toISOString();
+  const reqId = `editreq_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const requesterName = (staff.name || staff.email || 'Kasir').trim();
+
+  const beforeItems: TransactionItem[] = trx.items.map((item) => {
+    const qty = Math.max(1, Math.floor(Number(item.qty) || 1));
+    const unitPrice = Math.max(
+      0,
+      Math.round(
+        typeof item.unitPrice === 'number' && Number.isFinite(item.unitPrice)
+          ? item.unitPrice
+          : item.price
+      )
+    );
+    const fee =
+      typeof item.fee === 'number' && Number.isFinite(item.fee) && item.fee > 0
+        ? Math.round(item.fee)
+        : undefined;
+    return {
+      menuId: item.menuId,
+      name: item.name,
+      category: item.category || 'Umum',
+      price: unitPrice,
+      unitPrice,
+      ...(typeof item.originalPrice === 'number' && Number.isFinite(item.originalPrice)
+        ? { originalPrice: Math.round(item.originalPrice) }
+        : {}),
+      ...(typeof item.masterPrice === 'number' && Number.isFinite(item.masterPrice)
+        ? { masterPrice: Math.round(item.masterPrice) }
+        : {}),
+      qty,
+      subtotal: qty * unitPrice,
+      ...(fee ? { fee } : {}),
+      ...(item.priceOverride ? { priceOverride: true } : {}),
+      ...(item.priceOverridden ? { priceOverridden: true } : {}),
+      ...(item.priceOverrideReason ? { priceOverrideReason: item.priceOverrideReason } : {}),
+    };
+  });
+
+  const beforeSnapshot: ApprovalRequestTransactionState = {
+    customerName: trx.customerName?.trim() || 'Umum',
+    note: trx.note?.trim() || '',
+    paymentMethod: trx.paymentMethod,
+    items: beforeItems,
+    total: Number(trx.total) || 0,
+    paid: Number(trx.paid) || 0,
+    change: Number(trx.change) || 0,
+    createdAt: trx.createdAt || nowIso,
+    isBackdated: Boolean(trx.isBackdated),
+    recordedAt: trx.recordedAt ?? null,
+  };
+
+  const originalDate = new Date(trx.createdAt);
+  const nextDate = new Date(proposed.createdAt || trx.createdAt);
+  const validNextDate = Number.isNaN(nextDate.getTime()) ? originalDate : nextDate;
+  const dateChanged =
+    !Number.isNaN(originalDate.getTime()) &&
+    !Number.isNaN(validNextDate.getTime()) &&
+    Math.abs(validNextDate.getTime() - originalDate.getTime()) >= 60_000;
+
+  const proposedChanges: ApprovalRequestTransactionState = {
+    customerName: proposed.customerName?.trim() || 'Umum',
+    note: (proposed.note || '').trim().slice(0, 200),
+    paymentMethod: nextMethod,
+    items: sanitizedProposedItems,
+    total: nextTotal,
+    paid: nextPaid,
+    change: nextMethod === 'cash' ? nextPaid - nextTotal : 0,
+    createdAt: validNextDate.toISOString(),
+    isBackdated: Boolean(trx.isBackdated || dateChanged),
+    recordedAt: trx.recordedAt ?? (dateChanged ? nowIso : null),
+  };
+
+  const created: ApprovalRequest = {
+    id: reqId,
+    type: 'edit_transaction',
+    status: 'pending',
+    targetId: trx.id,
+    receiptNo: trx.receiptNo || trx.id,
+    snapshot: {
+      total: beforeSnapshot.total,
+      paymentMethod: beforeSnapshot.paymentMethod,
+      customerName: beforeSnapshot.customerName,
+      createdAt: beforeSnapshot.createdAt,
+      itemCount: beforeItems.reduce((sum, i) => sum + i.qty, 0),
+    },
+    beforeSnapshot,
+    proposedChanges,
+    reason: cleanReason,
+    requestedByUid: staff.uid,
+    requestedByName: requesterName,
+    requestedByRole: staff.role,
+    requestedAt: nowIso,
+    ownerNote: '',
+    reviewedAt: null,
+    reviewedBy: null,
+    reviewedByUid: null,
+  };
+
+  const path = `${COLLECTIONS.APPROVAL_REQUESTS}/${reqId}`;
+  try {
+    await setDoc(doc(db, COLLECTIONS.APPROVAL_REQUESTS, reqId), created);
+    return created;
+  } catch (error) {
+    throwApprovalPermissionMessage(error, OperationType.CREATE, path);
+  }
+}
+
+export async function approveTransactionEditRequestAtomic(
+  request: ApprovalRequest,
+  ownerNote: string,
+  actor: UserProfile | null | undefined
+): Promise<{ updatedRequest: ApprovalRequest; updatedTransaction: Transaction }> {
+  const owner = assertActiveOwner(actor, 'menyetujui edit struk');
+  if (!request.proposedChanges || request.proposedChanges.items.length === 0) {
+    throw new Error('Data perubahan struk tidak lengkap.');
+  }
+
+  const cleanNote = ownerNote.trim().slice(0, 300);
+  const nowIso = new Date().toISOString();
+  const reviewerName = (owner.name || owner.email || 'Owner').trim();
+  const reqRef = doc(db, COLLECTIONS.APPROVAL_REQUESTS, request.id);
+  const trxRef = doc(db, COLLECTIONS.TRANSACTIONS, request.targetId);
+
+  try {
+    const updatedTransaction = await runTransaction(db, async (tx) => {
+      const reqSnap = await tx.get(reqRef);
+      if (!reqSnap.exists()) {
+        throw new Error('Dokumen pengajuan edit tidak ditemukan atau sudah dihapus.');
+      }
+      const reqData = reqSnap.data() as Partial<ApprovalRequest>;
+      if (reqData.status !== 'pending') {
+        throw new Error('Pengajuan edit ini sudah diproses sebelumnya.');
+      }
+
+      const trxSnap = await tx.get(trxRef);
+      if (!trxSnap.exists()) {
+        throw new Error('Transaksi target tidak ditemukan atau sudah dihapus.');
+      }
+      const currentTrx = trxSnap.data() as Transaction;
+      const cleanProposed = normalizeApprovalTxState(
+        reqData.proposedChanges ?? request.proposedChanges,
+        currentTrx.createdAt || nowIso
+      );
+      if (!cleanProposed || cleanProposed.items.length === 0) {
+        throw new Error('Perubahan item tidak valid.');
+      }
+
+      const txPatch: Partial<Transaction> = {
+        customerName: cleanProposed.customerName,
+        note: cleanProposed.note,
+        paymentMethod: cleanProposed.paymentMethod,
+        items: cleanProposed.items,
+        total: cleanProposed.total,
+        paid: cleanProposed.paid,
+        change: cleanProposed.change,
+        createdAt: cleanProposed.createdAt,
+        isBackdated: Boolean(currentTrx.isBackdated || cleanProposed.isBackdated),
+        recordedAt: currentTrx.recordedAt ?? cleanProposed.recordedAt ?? null,
+        updatedAt: nowIso,
+        updatedBy: owner.email || reviewerName,
+      };
+
+      tx.update(trxRef, txPatch);
+      tx.update(reqRef, {
+        status: 'approved',
+        ownerNote: cleanNote,
+        reviewedAt: nowIso,
+        reviewedBy: reviewerName,
+        reviewedByUid: owner.uid,
+      });
+
+      return {
+        ...currentTrx,
+        ...txPatch,
+        id: request.targetId,
+      };
+    });
+
+    return {
+      updatedRequest: {
+        ...request,
+        status: 'approved',
+        ownerNote: cleanNote,
+        reviewedAt: nowIso,
+        reviewedBy: reviewerName,
+        reviewedByUid: owner.uid,
+      },
+      updatedTransaction,
+    };
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('tidak ditemukan') ||
+        error.message.includes('sudah diproses') ||
+        error.message.includes('tidak valid') ||
+        error.message.includes('tidak lengkap'))
+    ) {
+      throw error;
+    }
+    throwApprovalPermissionMessage(
+      error,
+      OperationType.UPDATE,
+      `${COLLECTIONS.APPROVAL_REQUESTS}/${request.id}`
+    );
+  }
+}
+
+export async function rejectTransactionEditRequestAtomic(
+  request: ApprovalRequest,
+  ownerNote: string,
+  actor: UserProfile | null | undefined
+): Promise<ApprovalRequest> {
+  return rejectTransactionDeleteRequestAtomic(request, ownerNote, actor);
+}
+
+// ---------- Stock Opname & Master Item Stok (Owner only) ----------
+
+const VALID_STOCK_UNITS: StockUnit[] = ['pcs', 'gr', 'pack', 'box', 'ml', 'liter'];
+
+function normalizeStockUnit(raw: unknown): StockUnit {
+  if (typeof raw === 'string' && VALID_STOCK_UNITS.includes(raw as StockUnit)) {
+    return raw as StockUnit;
+  }
+  return 'pcs';
+}
+
+function roundQty(value: unknown, fallback = 0): number {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < 0) return fallback;
+  return Math.round(num * 100) / 100;
+}
+
+function normalizeStockItem(id: string, raw: Partial<StockItem>): StockItem {
+  const nowIso = new Date().toISOString();
+  const minRaw = raw.minStock;
+  const minStock =
+    minRaw === null || minRaw === undefined
+      ? null
+      : Number.isFinite(Number(minRaw)) && Number(minRaw) >= 0
+        ? roundQty(minRaw, 0)
+        : null;
+  return {
+    id,
+    name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : 'Item Stok',
+    category:
+      typeof raw.category === 'string' && raw.category.trim()
+        ? raw.category.trim()
+        : 'Bahan Baku',
+    unit: normalizeStockUnit(raw.unit),
+    currentStock: roundQty(raw.currentStock, 0),
+    minStock,
+    note: typeof raw.note === 'string' ? raw.note.trim() : '',
+    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : nowIso,
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : nowIso,
+    updatedByUid: typeof raw.updatedByUid === 'string' ? raw.updatedByUid : undefined,
+    updatedByName: typeof raw.updatedByName === 'string' ? raw.updatedByName : undefined,
+  };
+}
+
+function normalizeStockOpnameLog(
+  id: string,
+  raw: Partial<StockOpnameLog>
+): StockOpnameLog {
+  const nowIso = new Date().toISOString();
+  const entries: StockOpnameEntry[] = Array.isArray(raw.entries)
+    ? raw.entries
+        .filter((e): e is StockOpnameEntry => Boolean(e && typeof e === 'object'))
+        .map((entry) => {
+          const sys = roundQty(entry.systemStock, 0);
+          const phys = roundQty(entry.physicalStock, 0);
+          return {
+            itemId: typeof entry.itemId === 'string' ? entry.itemId : '',
+            itemName:
+              typeof entry.itemName === 'string' && entry.itemName.trim()
+                ? entry.itemName.trim()
+                : 'Item Stok',
+            unit: normalizeStockUnit(entry.unit),
+            systemStock: sys,
+            physicalStock: phys,
+            diff: Math.round((phys - sys) * 100) / 100,
+            ...(typeof entry.note === 'string' && entry.note.trim()
+              ? { note: entry.note.trim() }
+              : {}),
+          };
+        })
+    : [];
+
+  let shortageCount = 0;
+  let surplusCount = 0;
+  let matchedCount = 0;
+  for (const e of entries) {
+    if (e.diff < 0) shortageCount += 1;
+    else if (e.diff > 0) surplusCount += 1;
+    else matchedCount += 1;
+  }
+
+  return {
+    id,
+    date: typeof raw.date === 'string' ? raw.date : nowIso.slice(0, 10),
+    note: typeof raw.note === 'string' ? raw.note.trim() : '',
+    entries,
+    itemCount: entries.length,
+    shortageCount,
+    surplusCount,
+    matchedCount,
+    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : nowIso,
+    createdByUid: typeof raw.createdByUid === 'string' ? raw.createdByUid : '',
+    createdByName:
+      typeof raw.createdByName === 'string' && raw.createdByName.trim()
+        ? raw.createdByName.trim()
+        : 'Owner',
+  };
+}
+
+function throwStockPermissionMessage(
+  error: unknown,
+  op: OperationType,
+  path: string
+): never {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code)
+      : '';
+  const msg = error instanceof Error ? error.message : String(error);
+  if (code === 'permission-denied' || msg.includes('Missing or insufficient permissions')) {
+    console.warn('Stock Opname blocked by Firestore Rules:', path);
+    throw new Error(
+      'Izin koleksi Stock Opname (stockItems / stockOpnameLogs) belum aktif di project sekop-f4079. Buka menu Pengaturan → klik "Salin Firestore Rules" → tempel & Publish di Firebase Console (Firestore Database → Rules).'
+    );
+  }
+  logAndExtract(error, op, path);
+  throw error;
+}
+
+export interface StockItemPayload {
+  name: string;
+  category: string;
+  unit: StockUnit;
+  currentStock: number;
+  minStock: number | null;
+  note: string;
+}
+
+export interface StockOpnameSessionPayload {
+  date: string;
+  note: string;
+  entries: { itemId: string; physicalStock: number; note?: string }[];
+}
+
+export function subscribeStockItems({
+  onData,
+  onError,
+}: SnapshotCallbacks<StockItem>): Unsubscribe {
+  const path = COLLECTIONS.STOCK_ITEMS;
+  const q = query(collection(db, path), limit(500));
+  return onSnapshot(
+    q,
+    { includeMetadataChanges: true },
+    (snap) => {
+      const list = snap.docs
+        .map((d) => normalizeStockItem(d.id, d.data() as Partial<StockItem>))
+        .sort((a, b) => a.name.localeCompare(b.name, 'id'));
+      onData(list, snap.metadata.fromCache);
+    },
+    (error) => {
+      const msg = logAndExtract(error, OperationType.LIST, path);
+      onError(error, msg);
+    }
+  );
+}
+
+export function subscribeStockOpnameLogs({
+  onData,
+  onError,
+}: SnapshotCallbacks<StockOpnameLog>): Unsubscribe {
+  const path = COLLECTIONS.STOCK_OPNAME_LOGS;
+  const q = query(collection(db, path), limit(250));
+  return onSnapshot(
+    q,
+    { includeMetadataChanges: true },
+    (snap) => {
+      const list = snap.docs
+        .map((d) => normalizeStockOpnameLog(d.id, d.data() as Partial<StockOpnameLog>))
+        .sort((a, b) => {
+          const byDate = (b.date || '').localeCompare(a.date || '');
+          if (byDate !== 0) return byDate;
+          return (b.createdAt || '').localeCompare(a.createdAt || '');
+        });
+      onData(list, snap.metadata.fromCache);
+    },
+    (error) => {
+      const msg = logAndExtract(error, OperationType.LIST, path);
+      onError(error, msg);
+    }
+  );
+}
+
+export async function createStockItemDoc(
+  payload: StockItemPayload,
+  actor: UserProfile | null | undefined
+): Promise<StockItem> {
+  const owner = assertActiveOwner(actor, 'menambah item stok');
+  const cleanName = payload.name.trim().slice(0, 120);
+  if (!cleanName) throw new Error('Nama item stok wajib diisi.');
+  const nowIso = new Date().toISOString();
+  const id = `stk_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const ownerName = (owner.name || owner.email || 'Owner').trim();
+
+  const item: StockItem = {
+    id,
+    name: cleanName,
+    category: payload.category.trim() || 'Bahan Baku',
+    unit: normalizeStockUnit(payload.unit),
+    currentStock: roundQty(payload.currentStock, 0),
+    minStock:
+      payload.minStock === null || payload.minStock === undefined
+        ? null
+        : roundQty(payload.minStock, 0),
+    note: payload.note.trim().slice(0, 300),
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    updatedByUid: owner.uid,
+    updatedByName: ownerName,
+  };
+
+  try {
+    await setDoc(doc(db, COLLECTIONS.STOCK_ITEMS, id), item);
+    return item;
+  } catch (error) {
+    throwStockPermissionMessage(error, OperationType.CREATE, `${COLLECTIONS.STOCK_ITEMS}/${id}`);
+  }
+}
+
+export async function updateStockItemDoc(
+  existing: StockItem,
+  payload: StockItemPayload,
+  actor: UserProfile | null | undefined
+): Promise<StockItem> {
+  const owner = assertActiveOwner(actor, 'mengubah item stok');
+  const cleanName = payload.name.trim().slice(0, 120);
+  if (!cleanName) throw new Error('Nama item stok wajib diisi.');
+  const nowIso = new Date().toISOString();
+  const ownerName = (owner.name || owner.email || 'Owner').trim();
+
+  const updated: StockItem = {
+    ...existing,
+    name: cleanName,
+    category: payload.category.trim() || 'Bahan Baku',
+    unit: normalizeStockUnit(payload.unit),
+    currentStock: roundQty(payload.currentStock, 0),
+    minStock:
+      payload.minStock === null || payload.minStock === undefined
+        ? null
+        : roundQty(payload.minStock, 0),
+    note: payload.note.trim().slice(0, 300),
+    updatedAt: nowIso,
+    updatedByUid: owner.uid,
+    updatedByName: ownerName,
+  };
+
+  try {
+    await updateDoc(doc(db, COLLECTIONS.STOCK_ITEMS, existing.id), {
+      name: updated.name,
+      category: updated.category,
+      unit: updated.unit,
+      currentStock: updated.currentStock,
+      minStock: updated.minStock,
+      note: updated.note,
+      updatedAt: updated.updatedAt,
+      updatedByUid: updated.updatedByUid,
+      updatedByName: updated.updatedByName,
+    });
+    return updated;
+  } catch (error) {
+    throwStockPermissionMessage(
+      error,
+      OperationType.UPDATE,
+      `${COLLECTIONS.STOCK_ITEMS}/${existing.id}`
+    );
+  }
+}
+
+export async function deleteStockItemDoc(
+  itemId: string,
+  actor: UserProfile | null | undefined
+): Promise<void> {
+  assertActiveOwner(actor, 'menghapus item stok');
+  try {
+    await deleteDoc(doc(db, COLLECTIONS.STOCK_ITEMS, itemId));
+  } catch (error) {
+    throwStockPermissionMessage(
+      error,
+      OperationType.DELETE,
+      `${COLLECTIONS.STOCK_ITEMS}/${itemId}`
+    );
+  }
+}
+
+export async function submitStockOpnameAtomic(
+  payload: StockOpnameSessionPayload,
+  actor: UserProfile | null | undefined
+): Promise<{ log: StockOpnameLog; updatedItems: { itemId: string; currentStock: number; updatedAt: string }[] }> {
+  const owner = assertActiveOwner(actor, 'menyimpan sesi stock opname');
+  if (!payload.date || !/^\d{4}-\d{2}-\d{2}$/.test(payload.date)) {
+    throw new Error('Tanggal stock opname tidak valid.');
+  }
+  if (!Array.isArray(payload.entries) || payload.entries.length === 0) {
+    throw new Error('Isi minimal 1 item stok fisik sebelum menyimpan.');
+  }
+
+  const nowIso = new Date().toISOString();
+  const ownerName = (owner.name || owner.email || 'Owner').trim();
+  const logId = `opn_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const logRef = doc(db, COLLECTIONS.STOCK_OPNAME_LOGS, logId);
+  const cleanSessionNote = (payload.note || '').trim().slice(0, 400);
+
+  try {
+    const result = await runTransaction(db, async (tx) => {
+      // Deduplicate itemIds defensively
+      const uniqueMap = new Map<string, { itemId: string; physicalStock: number; note: string }>();
+      for (const e of payload.entries) {
+        if (!e.itemId) continue;
+        uniqueMap.set(e.itemId, {
+          itemId: e.itemId,
+          physicalStock: roundQty(e.physicalStock, 0),
+          note: (e.note || '').trim().slice(0, 200),
+        });
+      }
+      const uniqueEntries = Array.from(uniqueMap.values());
+      if (uniqueEntries.length === 0) {
+        throw new Error('Tidak ada item valid untuk disimpan.');
+      }
+
+      // Read all target stock items before any writes
+      const snapshots = await Promise.all(
+        uniqueEntries.map((e) => tx.get(doc(db, COLLECTIONS.STOCK_ITEMS, e.itemId)))
+      );
+
+      const finalEntries: StockOpnameEntry[] = [];
+      const updatedItems: { itemId: string; currentStock: number; updatedAt: string }[] = [];
+
+      for (let i = 0; i < uniqueEntries.length; i += 1) {
+        const reqEntry = uniqueEntries[i];
+        const snap = snapshots[i];
+        if (!snap.exists()) continue;
+        const data = snap.data() as Partial<StockItem>;
+        const systemStock = roundQty(data.currentStock, 0);
+        const physicalStock = reqEntry.physicalStock;
+        const diff = Math.round((physicalStock - systemStock) * 100) / 100;
+        const itemName =
+          typeof data.name === 'string' && data.name.trim() ? data.name.trim() : 'Item Stok';
+        const unit = normalizeStockUnit(data.unit);
+
+        tx.update(doc(db, COLLECTIONS.STOCK_ITEMS, reqEntry.itemId), {
+          currentStock: physicalStock,
+          updatedAt: nowIso,
+          updatedByUid: owner.uid,
+          updatedByName: ownerName,
+        });
+
+        updatedItems.push({
+          itemId: reqEntry.itemId,
+          currentStock: physicalStock,
+          updatedAt: nowIso,
+        });
+
+        finalEntries.push({
+          itemId: reqEntry.itemId,
+          itemName,
+          unit,
+          systemStock,
+          physicalStock,
+          diff,
+          ...(reqEntry.note ? { note: reqEntry.note } : {}),
+        });
+      }
+
+      if (finalEntries.length === 0) {
+        throw new Error('Item stok tidak ditemukan di database.');
+      }
+
+      let shortageCount = 0;
+      let surplusCount = 0;
+      let matchedCount = 0;
+      for (const e of finalEntries) {
+        if (e.diff < 0) shortageCount += 1;
+        else if (e.diff > 0) surplusCount += 1;
+        else matchedCount += 1;
+      }
+
+      const logDoc: StockOpnameLog = {
+        id: logId,
+        date: payload.date,
+        note: cleanSessionNote,
+        entries: finalEntries,
+        itemCount: finalEntries.length,
+        shortageCount,
+        surplusCount,
+        matchedCount,
+        createdAt: nowIso,
+        createdByUid: owner.uid,
+        createdByName: ownerName,
+      };
+
+      tx.set(logRef, logDoc);
+      return { log: logDoc, updatedItems };
+    });
+
+    return result;
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('tidak valid') ||
+        error.message.includes('minimal 1') ||
+        error.message.includes('tidak ditemukan'))
+    ) {
+      throw error;
+    }
+    throwStockPermissionMessage(error, OperationType.WRITE, COLLECTIONS.STOCK_OPNAME_LOGS);
+  }
+}
+
+export async function deleteStockOpnameLogDoc(
+  logId: string,
+  actor: UserProfile | null | undefined
+): Promise<void> {
+  assertActiveOwner(actor, 'menghapus riwayat stock opname');
+  try {
+    await deleteDoc(doc(db, COLLECTIONS.STOCK_OPNAME_LOGS, logId));
+  } catch (error) {
+    throwStockPermissionMessage(
+      error,
+      OperationType.DELETE,
+      `${COLLECTIONS.STOCK_OPNAME_LOGS}/${logId}`
+    );
+  }
+}
+
+
 

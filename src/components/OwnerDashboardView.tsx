@@ -85,6 +85,8 @@ interface OwnerDashboardViewProps {
   approvalRequests: ApprovalRequest[];
   onApproveDeleteRequest: (req: ApprovalRequest, ownerNote: string) => Promise<void>;
   onRejectDeleteRequest: (req: ApprovalRequest, ownerNote: string) => Promise<void>;
+  onApproveEditRequest: (req: ApprovalRequest, ownerNote: string) => Promise<void>;
+  onRejectEditRequest: (req: ApprovalRequest, ownerNote: string) => Promise<void>;
 }
 
 const PERIOD_OPTIONS: { id: DashboardPeriod; label: string }[] = [
@@ -359,6 +361,8 @@ export function OwnerDashboardView({
   approvalRequests,
   onApproveDeleteRequest,
   onRejectDeleteRequest,
+  onApproveEditRequest,
+  onRejectEditRequest,
 }: OwnerDashboardViewProps) {
   const now = useMemo(() => new Date(), []);
   const todayKey = useMemo(() => getLocalDateKey(now), [now]);
@@ -739,7 +743,7 @@ export function OwnerDashboardView({
             <button
               type="button"
               onClick={() => onNavigate('kasir')}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#0F766E] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#115E59] active:scale-[0.98]"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#0F766E] px-3.5 text-xs font-semibold text-white transition-all duration-150 hover:bg-[#115E59] active:scale-[0.98]"
             >
               <Plus className="h-4 w-4" />
               <span>Kasir</span>
@@ -858,12 +862,14 @@ export function OwnerDashboardView({
         onNavigate={onNavigate}
         onApproveDeleteRequest={onApproveDeleteRequest}
         onRejectDeleteRequest={onRejectDeleteRequest}
+        onApproveEditRequest={onApproveEditRequest}
+        onRejectEditRequest={onRejectEditRequest}
       />
 
       {/* 4 Main KPI Cards */}
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {/* KPI 1: Saldo Dompet */}
-        <div className="rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-xs">
+        <div className="rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md">
           <div className="flex items-start justify-between gap-2">
             <span className="text-xs font-semibold text-[#6B7280]">Saldo Dompet / Kas</span>
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#F0FDFA] text-[#0F766E]">
@@ -890,7 +896,7 @@ export function OwnerDashboardView({
         </div>
 
         {/* KPI 2: Total Penjualan */}
-        <div className="rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-xs">
+        <div className="rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md">
           <div className="flex items-start justify-between gap-2">
             <span className="text-xs font-semibold text-[#6B7280]">Total Penjualan</span>
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#ECFDF5] text-[#059669]">
@@ -931,7 +937,7 @@ export function OwnerDashboardView({
         </div>
 
         {/* KPI 3: Transaksi & Rata-rata Struk */}
-        <div className="rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-xs">
+        <div className="rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md">
           <div className="flex items-start justify-between gap-2">
             <span className="text-xs font-semibold text-[#6B7280]">Transaksi & Rata-rata</span>
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#EFF6FF] text-[#1D4ED8]">
@@ -953,7 +959,7 @@ export function OwnerDashboardView({
         </div>
 
         {/* KPI 4: Rekap Upah Karyawan */}
-        <div className="rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-xs">
+        <div className="rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md">
           <div className="flex items-start justify-between gap-2">
             <span className="text-xs font-semibold text-[#6B7280]">Rekap Upah Karyawan</span>
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#FFFBEB] text-[#B45309]">
@@ -971,7 +977,7 @@ export function OwnerDashboardView({
               <button
                 type="button"
                 onClick={() => onNavigate('karyawan')}
-                className="inline-flex items-center gap-1 rounded-md border border-[#FDE68A] bg-[#FEF3C7] px-2 py-0.5 text-[11px] font-semibold text-[#92400E] hover:bg-[#FDE68A]"
+                className="animate-sekop-pulse inline-flex items-center gap-1 rounded-md border border-[#FDE68A] bg-[#FEF3C7] px-2 py-0.5 text-[11px] font-semibold text-[#92400E] transition-all duration-150 hover:bg-[#FDE68A] active:scale-[0.98]"
               >
                 <Clock className="h-3 w-3" />
                 {pendingSubmissions.length} pending

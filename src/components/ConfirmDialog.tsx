@@ -35,14 +35,14 @@ export function ConfirmDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
+      className="animate-sekop-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="confirm-dialog-title"
       onClick={onCancel}
     >
       <div
-        className="w-full max-w-sm rounded-xl border border-[#E5E7EB] bg-white p-6 shadow-xl"
+        className="animate-sekop-modal w-full max-w-sm rounded-xl border border-[#E5E7EB] bg-white p-6 shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-4">
@@ -63,14 +63,14 @@ export function ConfirmDialog({
           <button
             type="button"
             onClick={onCancel}
-            className="min-h-[42px] rounded-lg border border-[#E5E7EB] bg-white px-4 text-sm font-medium text-[#374151] transition-colors hover:bg-[#F9FAFB] active:scale-[0.98]"
+            className="min-h-[42px] rounded-lg border border-[#E5E7EB] bg-white px-4 text-sm font-medium text-[#374151] transition-all duration-150 hover:bg-[#F9FAFB] active:scale-[0.98]"
           >
             {cancelLabel}
           </button>
           <button
             type="button"
             onClick={onConfirm}
-            className={`min-h-[42px] rounded-lg px-4 text-sm font-semibold text-white transition-colors active:scale-[0.98] ${
+            className={`min-h-[42px] rounded-lg px-4 text-sm font-semibold text-white transition-all duration-150 active:scale-[0.98] ${
               destructive
                 ? 'bg-[#B91C1C] hover:bg-[#991B1B]'
                 : 'bg-[#0F766E] hover:bg-[#115E59]'

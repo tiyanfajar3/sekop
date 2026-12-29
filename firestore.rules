@@ -270,15 +270,53 @@ service cloud.firestore {
         && request.resource.data.updatedByUid is string;
     }
 
-    // ---------- Pengajuan Persetujuan Hapus Struk (approvalRequests/{requestId}) ----------
+    // ---------- Stock Opname & Master Item Stok (Khusus Owner) ----------
+    match /stockItems/{itemId} {
+      allow read, delete: if isOwner();
+      allow create, update: if isOwner()
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 120
+        && request.resource.data.unit in ['pcs', 'gr', 'pack', 'box', 'ml', 'liter']
+        && request.resource.data.currentStock is number
+        && request.resource.data.currentStock >= 0
+        && (
+          !('minStock' in request.resource.data)
+          || request.resource.data.minStock == null
+          || (request.resource.data.minStock is number && request.resource.data.minStock >= 0)
+        )
+        && (
+          !('note' in request.resource.data)
+          || request.resource.data.note == null
+          || (request.resource.data.note is string && request.resource.data.note.size() <= 300)
+        );
+    }
+
+    match /stockOpnameLogs/{logId} {
+      allow read, delete: if isOwner();
+      allow create: if isOwner()
+        && request.resource.data.date is string
+        && request.resource.data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && request.resource.data.entries is list
+        && request.resource.data.entries.size() > 0
+        && request.resource.data.createdByUid == request.auth.uid
+        && (
+          !('note' in request.resource.data)
+          || request.resource.data.note == null
+          || (request.resource.data.note is string && request.resource.data.note.size() <= 400)
+        );
+      allow update: if false;
+    }
+
+    // ---------- Pengajuan Persetujuan Hapus & Edit Struk (approvalRequests/{requestId}) ----------
     // Kasir boleh membuat pengajuan berstatus 'pending' (alasan min. 5 karakter) dan membaca miliknya sendiri.
-    // Hanya Owner yang boleh melihat semua pengajuan, menyetujui/menolak, dan menghapus transaksi terkait.
+    // Hanya Owner yang boleh melihat semua pengajuan, menyetujui/menolak, serta mengubah/menghapus transaksi terkait.
     match /approvalRequests/{requestId} {
       allow read: if isOwner()
         || (isKasirOrOwner() && resource.data.requestedByUid == request.auth.uid);
       allow create: if isKasirOrOwner()
         && request.resource.data.requestedByUid == request.auth.uid
-        && request.resource.data.type == 'delete_transaction'
+        && request.resource.data.type in ['delete_transaction', 'edit_transaction']
         && request.resource.data.status == 'pending'
         && request.resource.data.targetId is string
         && request.resource.data.targetId.size() > 0
@@ -290,6 +328,19 @@ service cloud.firestore {
         && request.resource.data.reason.size() >= 5
         && request.resource.data.reason.size() <= 400
         && request.resource.data.snapshot is map
+        && (
+          request.resource.data.type == 'delete_transaction'
+          || (
+            request.resource.data.type == 'edit_transaction'
+            && request.resource.data.beforeSnapshot is map
+            && request.resource.data.proposedChanges is map
+            && request.resource.data.proposedChanges.items is list
+            && request.resource.data.proposedChanges.items.size() > 0
+            && request.resource.data.proposedChanges.total is number
+            && request.resource.data.proposedChanges.total >= 0
+            && request.resource.data.proposedChanges.paymentMethod in ['cash', 'qris', 'transfer']
+          )
+        )
         && request.resource.data.requestedAt is string
         && (!('reviewedAt' in request.resource.data) || request.resource.data.reviewedAt == null)
         && (!('reviewedBy' in request.resource.data) || request.resource.data.reviewedBy == null);

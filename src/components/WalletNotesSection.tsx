@@ -360,7 +360,7 @@ export function WalletNotesSection({
       {/* Add / Edit Modal */}
       {modalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#111827]/50 p-4 backdrop-blur-[1px]"
+          className="animate-sekop-backdrop fixed inset-0 z-50 flex items-center justify-center bg-[#111827]/50 p-4 backdrop-blur-[1px]"
           role="dialog"
           aria-modal="true"
           aria-labelledby="wallet-note-modal-title"
@@ -369,7 +369,7 @@ export function WalletNotesSection({
           }}
         >
           <div
-            className="w-full max-w-md rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-xl sm:p-6"
+            className="animate-sekop-modal w-full max-w-md rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-xl sm:p-6"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">

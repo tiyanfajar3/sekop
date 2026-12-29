@@ -90,7 +90,9 @@ export function IntroGate({
         {/* Left: Brand Identity & Concise Description */}
         <section className="flex flex-col justify-center">
           <div className="flex items-center gap-4">
-            <SekopLogo className="h-16 w-16 sm:h-20 sm:w-20" />
+            <div className="inline-flex shrink-0 cursor-pointer rounded-2xl transition-transform duration-200 ease-out hover:scale-105 active:scale-95">
+              <SekopLogo className="animate-sekop-hop h-16 w-16 sm:h-20 sm:w-20" />
+            </div>
             <div>
               <h1 className="font-display text-3xl font-bold tracking-tight text-[#111827] sm:text-4xl">
                 Sekop Purwakarta

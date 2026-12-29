@@ -244,3 +244,202 @@
     page-break-inside: avoid !important;
   }
 }
+
+/* ===== Sekop Elegant 60fps Micro-Interactions (Pure CSS, GPU-composited) ===== */
+@keyframes sekopFadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes sekopDropdownIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes sekopBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes sekopModalIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes sekopGentlePulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.72;
+    transform: scale(1.03);
+  }
+}
+
+@keyframes sekopDotHalo {
+  0%,
+  100% {
+    opacity: 0.65;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0;
+    transform: scale(2.1);
+  }
+}
+
+@keyframes sekopConfettiBurst {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(0.5);
+  }
+  12% {
+    opacity: 1;
+    transform: translate3d(calc(var(--tx, 0px) * 0.25), calc(var(--ty, -60px) * 0.55), 0)
+      rotate(calc(var(--rot, 180deg) * 0.25)) scale(1.05);
+  }
+  65% {
+    opacity: 1;
+    transform: translate3d(calc(var(--tx, 0px) * 0.92), calc(var(--ty, -60px) + 52px), 0)
+      rotate(calc(var(--rot, 180deg) * 0.85)) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--tx, 0px), calc(var(--ty, -60px) + 128px), 0)
+      rotate(var(--rot, 180deg)) scale(0.45);
+  }
+}
+
+@keyframes sekopSparkleTwinkle {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scale(0.2) rotate(0deg);
+  }
+  28% {
+    opacity: 1;
+    transform: translate3d(calc(var(--tx, 0px) * 0.55), calc(var(--ty, -50px) * 0.65), 0)
+      scale(1.15) rotate(45deg);
+  }
+  70% {
+    opacity: 0.9;
+    transform: translate3d(calc(var(--tx, 0px) * 0.9), calc(var(--ty, -50px) + 12px), 0)
+      scale(0.85) rotate(90deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--tx, 0px), calc(var(--ty, -50px) + 32px), 0)
+      scale(0.2) rotate(135deg);
+  }
+}
+
+.animate-sekop-page {
+  animation: sekopFadeSlideUp 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.animate-sekop-dropdown {
+  animation: sekopDropdownIn 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  transform-origin: top center;
+  will-change: transform, opacity;
+}
+
+.animate-sekop-backdrop {
+  animation: sekopBackdropIn 180ms ease-out both;
+}
+
+.animate-sekop-modal {
+  animation: sekopModalIn 230ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.animate-sekop-pulse {
+  animation: sekopGentlePulse 2.4s ease-in-out infinite;
+}
+
+.animate-sekop-dot-halo {
+  animation: sekopDotHalo 2.2s ease-out infinite;
+}
+
+.animate-sekop-confetti {
+  animation: sekopConfettiBurst var(--dur, 980ms) cubic-bezier(0.16, 1, 0.3, 1)
+    var(--delay, 0ms) forwards;
+  will-change: transform, opacity;
+}
+
+.animate-sekop-sparkle {
+  animation: sekopSparkleTwinkle var(--dur, 950ms) cubic-bezier(0.22, 1, 0.36, 1)
+    var(--delay, 0ms) forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes sekopHop {
+  0%,
+  56%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  12% {
+    transform: translate3d(0, -7px, 0) rotate(-3deg);
+  }
+  26% {
+    transform: translate3d(0, 0, 0) rotate(1.5deg);
+  }
+  38% {
+    transform: translate3d(0, -4px, 0) rotate(2.5deg);
+  }
+  50% {
+    transform: translate3d(0, 0, 0) rotate(-1deg);
+  }
+}
+
+.animate-sekop-hop {
+  animation: sekopHop 2.8s cubic-bezier(0.28, 0.84, 0.42, 1) infinite;
+  transform-origin: center bottom;
+  will-change: transform;
+}
+
+/* Respect user preference for reduced motion on Android / iOS / Desktop */
+@media (prefers-reduced-motion: reduce) {
+  .animate-sekop-page,
+  .animate-sekop-dropdown,
+  .animate-sekop-backdrop,
+  .animate-sekop-modal,
+  .animate-sekop-pulse,
+  .animate-sekop-dot-halo,
+  .animate-sekop-confetti,
+  .animate-sekop-sparkle,
+  .animate-sekop-hop {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .sekop-motion-reduce-safe {
+    transition-duration: 0.01ms !important;
+    transform: none !important;
+  }
+}
+
