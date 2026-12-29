@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import {
   AppTab,
+  ApprovalRequest,
   AttendanceSettings,
   AttendanceSubmission,
   AuditLogEntry,
@@ -81,11 +82,13 @@ import {
 } from './lib/firebase';
 import {
   approveAttendanceSubmissionBatch,
+  approveTransactionDeleteRequestAtomic,
   CashierRegistrationPayload,
   changeOwnPassword,
   createAttendanceSubmissionDoc,
   createKasirNoteDoc,
   createOwnerNoteDoc,
+  createTransactionDeleteRequestDoc,
   createTransactionDoc,
   createWalletMutationDoc,
   createWalletNoteDoc,
@@ -108,6 +111,7 @@ import {
   OwnerNotePayload,
   registerCashierProfileAndEmployeeBatch,
   rejectAttendanceSubmissionDoc,
+  rejectTransactionDeleteRequestAtomic,
   renameCategoryWithMenuSync,
   renameEmployeeWithAttendanceSync,
   reorderCategoriesBatch,
@@ -120,6 +124,7 @@ import {
   seedSekopCatalogToFirestore,
   SelfProfileUpdatePayload,
   subscribeAppSettings,
+  subscribeApprovalRequests,
   subscribeAttendanceSettings,
   subscribeAttendanceSubmissions,
   subscribeAuditLogs,
@@ -228,6 +233,7 @@ export default function App() {
   );
   const [isOwnerLocked, setIsOwnerLocked] = useState(false);
   const [attendanceSubmissions, setAttendanceSubmissions] = useState<AttendanceSubmission[]>([]);
+  const [approvalRequests, setApprovalRequests] = useState<ApprovalRequest[]>([]);
   const [myEmployeeDoc, setMyEmployeeDoc] = useState<EmployeeItem | null>(null);
   const [kasirNotes, setKasirNotes] = useState<KasirNote[]>([]);
   const [myKasirNotes, setMyKasirNotes] = useState<KasirNote[]>([]);
@@ -563,6 +569,16 @@ export default function App() {
         })
       : () => {};
 
+    const unsubApprovalRequests = userProfile
+      ? subscribeApprovalRequests(userProfile, {
+          onData: (items, fromCache) => {
+            setApprovalRequests(items);
+            clearSyncError('approvalRequests', fromCache);
+          },
+          onError: (error) => recordSyncError('approvalRequests', error),
+        })
+      : () => {};
+
     const unsubMyEmployee =
       userProfile && userProfile.role !== 'owner'
         ? subscribeMyEmployeeDoc(
@@ -604,6 +620,7 @@ export default function App() {
       unsubSettings();
       unsubAttendanceSettings();
       unsubSubmissions();
+      unsubApprovalRequests();
       unsubMyEmployee();
       unsubMyAttendance();
       unsubMyKasirNotes();
@@ -803,6 +820,7 @@ export default function App() {
     setEmployees([]);
     setEmployeeAttendance([]);
     setAttendanceSubmissions([]);
+    setApprovalRequests([]);
     setMyEmployeeDoc(null);
     setMyAttendanceRecords([]);
     setCashierUsers([]);
@@ -1048,6 +1066,91 @@ export default function App() {
         showToast('Transaksi dihapus dari Firestore');
       })
       .catch((error) => showToast(formatFirebaseErrorMessage(error)));
+  };
+
+  // Receipt Deletion Approval Workflow (Kasir requests -> Owner approves/rejects atomically)
+  const handleRequestDeleteTransaction = async (
+    trx: Transaction,
+    reason: string
+  ): Promise<void> => {
+    if (!userProfile || !userProfile.isActive) {
+      throw new Error('Sesi akun tidak aktif. Silakan masuk ulang.');
+    }
+    const created = await createTransactionDeleteRequestDoc(trx, reason, userProfile);
+    setApprovalRequests((prev) =>
+      [created, ...prev.filter((r) => r.id !== created.id)].sort((a, b) => {
+        if (a.status === 'pending' && b.status !== 'pending') return -1;
+        if (a.status !== 'pending' && b.status === 'pending') return 1;
+        return (b.requestedAt || '').localeCompare(a.requestedAt || '');
+      })
+    );
+    void logAuditEvent(userProfile, {
+      action: 'transaction_delete.request',
+      targetType: 'approvalRequests',
+      targetId: created.receiptNo || created.targetId,
+      summary: `Ajukan hapus struk ${created.receiptNo} (Rp ${Math.round(created.snapshot.total).toLocaleString('id-ID')}) · Alasan: ${created.reason}`,
+    });
+    showToast(`Pengajuan hapus struk ${created.receiptNo} dikirim ke Owner`);
+  };
+
+  const handleApproveDeleteRequest = async (
+    req: ApprovalRequest,
+    ownerNote: string
+  ): Promise<void> => {
+    if (!ensureOwnerWritable()) {
+      throw new Error('Aksi ini hanya dapat dilakukan oleh akun Owner.');
+    }
+    const updated = await approveTransactionDeleteRequestAtomic(req, ownerNote, userProfile);
+    setTransactions((prev) => {
+      const next = prev.filter((t) => t.id !== req.targetId);
+      saveTransactions(next);
+      return next;
+    });
+    setActiveReceipt((curr) =>
+      curr && curr.transaction.id === req.targetId ? null : curr
+    );
+    setApprovalRequests((prev) =>
+      prev
+        .map((r) => (r.id === updated.id ? updated : r))
+        .sort((a, b) => {
+          if (a.status === 'pending' && b.status !== 'pending') return -1;
+          if (a.status !== 'pending' && b.status === 'pending') return 1;
+          return (b.requestedAt || '').localeCompare(a.requestedAt || '');
+        })
+    );
+    void logAuditEvent(userProfile, {
+      action: 'transaction_delete.approve',
+      targetType: 'approvalRequests',
+      targetId: req.receiptNo || req.targetId,
+      summary: `Setujui & hapus struk ${req.receiptNo} (Rp ${Math.round(req.snapshot.total).toLocaleString('id-ID')}, pemohon: ${req.requestedByName})${updated.ownerNote ? ` · Catatan: ${updated.ownerNote}` : ''}`,
+    });
+    showToast(`Struk ${req.receiptNo} disetujui & dihapus`);
+  };
+
+  const handleRejectDeleteRequest = async (
+    req: ApprovalRequest,
+    ownerNote: string
+  ): Promise<void> => {
+    if (!ensureOwnerWritable()) {
+      throw new Error('Aksi ini hanya dapat dilakukan oleh akun Owner.');
+    }
+    const updated = await rejectTransactionDeleteRequestAtomic(req, ownerNote, userProfile);
+    setApprovalRequests((prev) =>
+      prev
+        .map((r) => (r.id === updated.id ? updated : r))
+        .sort((a, b) => {
+          if (a.status === 'pending' && b.status !== 'pending') return -1;
+          if (a.status !== 'pending' && b.status === 'pending') return 1;
+          return (b.requestedAt || '').localeCompare(a.requestedAt || '');
+        })
+    );
+    void logAuditEvent(userProfile, {
+      action: 'transaction_delete.reject',
+      targetType: 'approvalRequests',
+      targetId: req.receiptNo || req.targetId,
+      summary: `Tolak pengajuan hapus struk ${req.receiptNo} (pemohon: ${req.requestedByName})${updated.ownerNote ? ` · Alasan: ${updated.ownerNote}` : ''}`,
+    });
+    showToast(`Pengajuan hapus struk ${req.receiptNo} ditolak`);
   };
 
   // Menu CRUD handlers (Owner only -> Firestore)
@@ -2443,6 +2546,9 @@ export default function App() {
               onCreateOwnerNote={handleCreateOwnerNote}
               onUpdateOwnerNote={handleUpdateOwnerNote}
               onDeleteOwnerNote={handleDeleteOwnerNote}
+              approvalRequests={approvalRequests}
+              onApproveDeleteRequest={handleApproveDeleteRequest}
+              onRejectDeleteRequest={handleRejectDeleteRequest}
             />
           ) : (
             <OwnerAccessDenied featureName="Dashboard Owner" userProfile={userProfile} />
@@ -2473,11 +2579,13 @@ export default function App() {
             transactions={transactions}
             menuItems={menuItems}
             userProfile={userProfile}
+            approvalRequests={approvalRequests}
             onReprintTransaction={(trx) =>
               setActiveReceipt({ transaction: trx, mode: 'reprint' })
             }
             onUpdateTransaction={handleUpdateTransaction}
             onDeleteTransaction={handleDeleteTransaction}
+            onRequestDeleteTransaction={handleRequestDeleteTransaction}
           />
         )}
 

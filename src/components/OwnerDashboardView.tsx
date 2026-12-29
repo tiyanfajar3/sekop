@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import {
   AppTab,
+  ApprovalRequest,
   AttendanceSubmission,
   EmployeeAttendance,
   EmployeeItem,
@@ -55,6 +56,7 @@ import { OwnerNotePayload } from '../lib/firestoreService';
 import { OwnerAccessDenied } from './OwnerAccessDenied';
 import { EditTransactionModal } from './EditTransactionModal';
 import { OwnerNotesSection } from './OwnerNotesSection';
+import { OwnerApprovalCenter } from './OwnerApprovalCenter';
 
 type DashboardPeriod =
   | 'all'
@@ -80,6 +82,9 @@ interface OwnerDashboardViewProps {
   onCreateOwnerNote: (payload: OwnerNotePayload) => Promise<void>;
   onUpdateOwnerNote: (existing: OwnerNote, payload: OwnerNotePayload) => Promise<void>;
   onDeleteOwnerNote: (noteId: string) => Promise<void>;
+  approvalRequests: ApprovalRequest[];
+  onApproveDeleteRequest: (req: ApprovalRequest, ownerNote: string) => Promise<void>;
+  onRejectDeleteRequest: (req: ApprovalRequest, ownerNote: string) => Promise<void>;
 }
 
 const PERIOD_OPTIONS: { id: DashboardPeriod; label: string }[] = [
@@ -351,6 +356,9 @@ export function OwnerDashboardView({
   onCreateOwnerNote,
   onUpdateOwnerNote,
   onDeleteOwnerNote,
+  approvalRequests,
+  onApproveDeleteRequest,
+  onRejectDeleteRequest,
 }: OwnerDashboardViewProps) {
   const now = useMemo(() => new Date(), []);
   const todayKey = useMemo(() => getLocalDateKey(now), [now]);
@@ -841,6 +849,16 @@ export function OwnerDashboardView({
           )}
         </div>
       </section>
+
+      {/* Pusat Notifikasi & Persetujuan Pending (Absen Selfie & Hapus Struk) */}
+      <OwnerApprovalCenter
+        userProfile={userProfile}
+        attendanceSubmissions={attendanceSubmissions}
+        approvalRequests={approvalRequests}
+        onNavigate={onNavigate}
+        onApproveDeleteRequest={onApproveDeleteRequest}
+        onRejectDeleteRequest={onRejectDeleteRequest}
+      />
 
       {/* 4 Main KPI Cards */}
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">

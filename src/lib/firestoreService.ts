@@ -23,6 +23,8 @@ import {
 import { auth, db, OperationType, buildFirestoreErrorInfo } from './firebase';
 import {
   AppSettingsDoc,
+  ApprovalRequest,
+  ApprovalRequestStatus,
   AttendanceRejectionHistoryItem,
   AttendanceSettings,
   AttendanceSubmission,
@@ -68,6 +70,7 @@ export const COLLECTIONS = {
   WALLET_MUTATIONS: 'walletMutations',
   WALLET_NOTES: 'walletNotes',
   OWNER_NOTES: 'ownerNotes',
+  APPROVAL_REQUESTS: 'approvalRequests',
   EMPLOYEES: 'employees',
   EMPLOYEE_ATTENDANCE: 'employeeAttendance',
   ATTENDANCE_SUBMISSIONS: 'attendanceSubmissions',
@@ -2779,6 +2782,268 @@ export async function verifyOwnerPasswordForUnlock(
       throw new Error('Sesi tidak valid. Silakan gunakan tombol "Logout Penuh" dan login kembali.');
     }
     throw new Error('Gagal memverifikasi password. Silakan coba lagi.');
+  }
+}
+
+// ---------- Transaction Delete Approval Requests (approvalRequests/{requestId}) ----------
+
+function normalizeApprovalRequest(
+  id: string,
+  raw: Partial<ApprovalRequest>
+): ApprovalRequest {
+  const nowIso = new Date().toISOString();
+  const status: ApprovalRequestStatus =
+    raw.status === 'approved'
+      ? 'approved'
+      : raw.status === 'rejected'
+        ? 'rejected'
+        : 'pending';
+  const rawSnap = (raw.snapshot ?? {}) as Partial<ApprovalRequest['snapshot']>;
+  const paymentMethod =
+    rawSnap.paymentMethod === 'qris' || rawSnap.paymentMethod === 'transfer'
+      ? rawSnap.paymentMethod
+      : 'cash';
+
+  return {
+    id,
+    type: 'delete_transaction',
+    status,
+    targetId: typeof raw.targetId === 'string' ? raw.targetId : '',
+    receiptNo: typeof raw.receiptNo === 'string' ? raw.receiptNo : '-',
+    snapshot: {
+      total:
+        typeof rawSnap.total === 'number' && Number.isFinite(rawSnap.total)
+          ? rawSnap.total
+          : 0,
+      paymentMethod,
+      customerName:
+        typeof rawSnap.customerName === 'string' && rawSnap.customerName.trim()
+          ? rawSnap.customerName.trim()
+          : 'Umum',
+      createdAt: typeof rawSnap.createdAt === 'string' ? rawSnap.createdAt : nowIso,
+      itemCount:
+        typeof rawSnap.itemCount === 'number' && Number.isFinite(rawSnap.itemCount)
+          ? rawSnap.itemCount
+          : undefined,
+    },
+    reason: typeof raw.reason === 'string' ? raw.reason.trim() : '',
+    requestedByUid: typeof raw.requestedByUid === 'string' ? raw.requestedByUid : '',
+    requestedByName:
+      typeof raw.requestedByName === 'string' && raw.requestedByName.trim()
+        ? raw.requestedByName.trim()
+        : 'Kasir',
+    requestedByRole: raw.requestedByRole === 'owner' ? 'owner' : 'kasir',
+    requestedAt: typeof raw.requestedAt === 'string' ? raw.requestedAt : nowIso,
+    ownerNote: typeof raw.ownerNote === 'string' ? raw.ownerNote.trim() : '',
+    reviewedAt: typeof raw.reviewedAt === 'string' ? raw.reviewedAt : null,
+    reviewedBy: typeof raw.reviewedBy === 'string' ? raw.reviewedBy : null,
+    reviewedByUid: typeof raw.reviewedByUid === 'string' ? raw.reviewedByUid : null,
+  };
+}
+
+function throwApprovalPermissionMessage(
+  error: unknown,
+  op: OperationType,
+  path: string
+): never {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code)
+      : '';
+  const msg = error instanceof Error ? error.message : String(error);
+  if (code === 'permission-denied' || msg.includes('Missing or insufficient permissions')) {
+    console.warn('Approval request blocked by Firestore Rules:', path);
+    throw new Error(
+      'Izin koleksi approvalRequests belum aktif di project sekop-f4079. Minta Owner membuka menu Pengaturan → klik "Salin Firestore Rules" → tempel & Publish di Firebase Console (Firestore Database → Rules).'
+    );
+  }
+  logAndExtract(error, op, path);
+  throw error;
+}
+
+export function subscribeApprovalRequests(
+  actor: UserProfile,
+  { onData, onError }: SnapshotCallbacks<ApprovalRequest>
+): Unsubscribe {
+  const path = COLLECTIONS.APPROVAL_REQUESTS;
+  const q =
+    actor.role === 'owner'
+      ? query(collection(db, path), limit(300))
+      : query(collection(db, path), where('requestedByUid', '==', actor.uid), limit(200));
+  return onSnapshot(
+    q,
+    { includeMetadataChanges: true },
+    (snap) => {
+      const list = snap.docs
+        .map((d) => normalizeApprovalRequest(d.id, d.data() as Partial<ApprovalRequest>))
+        .sort((a, b) => {
+          if (a.status === 'pending' && b.status !== 'pending') return -1;
+          if (a.status !== 'pending' && b.status === 'pending') return 1;
+          return (b.requestedAt || '').localeCompare(a.requestedAt || '');
+        });
+      onData(list, snap.metadata.fromCache);
+    },
+    (error) => {
+      const msg = logAndExtract(error, OperationType.LIST, path);
+      onError(error, msg);
+    }
+  );
+}
+
+export async function createTransactionDeleteRequestDoc(
+  trx: Transaction,
+  reason: string,
+  actor: UserProfile | null | undefined
+): Promise<ApprovalRequest> {
+  const staff = assertActiveStaff(actor, 'mengajukan penghapusan struk');
+  const cleanReason = reason.trim().slice(0, 400);
+  if (cleanReason.length < 5) {
+    throw new Error('Alasan penghapusan wajib diisi (minimal 5 karakter).');
+  }
+  const nowIso = new Date().toISOString();
+  const reqId = `delreq_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const requesterName = (staff.name || staff.email || 'Kasir').trim();
+  const itemCount = trx.items.reduce((sum, i) => sum + (Number(i.qty) || 0), 0);
+
+  const created: ApprovalRequest = {
+    id: reqId,
+    type: 'delete_transaction',
+    status: 'pending',
+    targetId: trx.id,
+    receiptNo: trx.receiptNo || trx.id,
+    snapshot: {
+      total: Number(trx.total) || 0,
+      paymentMethod: trx.paymentMethod,
+      customerName: trx.customerName?.trim() || 'Umum',
+      createdAt: trx.createdAt || nowIso,
+      itemCount,
+    },
+    reason: cleanReason,
+    requestedByUid: staff.uid,
+    requestedByName: requesterName,
+    requestedByRole: staff.role,
+    requestedAt: nowIso,
+    ownerNote: '',
+    reviewedAt: null,
+    reviewedBy: null,
+    reviewedByUid: null,
+  };
+
+  const path = `${COLLECTIONS.APPROVAL_REQUESTS}/${reqId}`;
+  try {
+    await setDoc(doc(db, COLLECTIONS.APPROVAL_REQUESTS, reqId), created);
+    return created;
+  } catch (error) {
+    throwApprovalPermissionMessage(error, OperationType.CREATE, path);
+  }
+}
+
+export async function approveTransactionDeleteRequestAtomic(
+  request: ApprovalRequest,
+  ownerNote: string,
+  actor: UserProfile | null | undefined
+): Promise<ApprovalRequest> {
+  const owner = assertActiveOwner(actor, 'menyetujui penghapusan struk');
+  const cleanNote = ownerNote.trim().slice(0, 300);
+  const nowIso = new Date().toISOString();
+  const reviewerName = (owner.name || owner.email || 'Owner').trim();
+  const reqRef = doc(db, COLLECTIONS.APPROVAL_REQUESTS, request.id);
+  const trxRef = doc(db, COLLECTIONS.TRANSACTIONS, request.targetId);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const reqSnap = await tx.get(reqRef);
+      if (!reqSnap.exists()) {
+        throw new Error('Dokumen pengajuan tidak ditemukan atau sudah dihapus.');
+      }
+      const reqData = reqSnap.data() as Partial<ApprovalRequest>;
+      if (reqData.status !== 'pending') {
+        throw new Error('Pengajuan ini sudah diproses sebelumnya.');
+      }
+      // Delete target transaction atomically (safe even if already deleted)
+      tx.delete(trxRef);
+      tx.update(reqRef, {
+        status: 'approved',
+        ownerNote: cleanNote,
+        reviewedAt: nowIso,
+        reviewedBy: reviewerName,
+        reviewedByUid: owner.uid,
+      });
+    });
+
+    return {
+      ...request,
+      status: 'approved',
+      ownerNote: cleanNote,
+      reviewedAt: nowIso,
+      reviewedBy: reviewerName,
+      reviewedByUid: owner.uid,
+    };
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('tidak ditemukan') || error.message.includes('sudah diproses'))
+    ) {
+      throw error;
+    }
+    throwApprovalPermissionMessage(
+      error,
+      OperationType.UPDATE,
+      `${COLLECTIONS.APPROVAL_REQUESTS}/${request.id}`
+    );
+  }
+}
+
+export async function rejectTransactionDeleteRequestAtomic(
+  request: ApprovalRequest,
+  ownerNote: string,
+  actor: UserProfile | null | undefined
+): Promise<ApprovalRequest> {
+  const owner = assertActiveOwner(actor, 'menolak penghapusan struk');
+  const cleanNote = ownerNote.trim().slice(0, 300);
+  const nowIso = new Date().toISOString();
+  const reviewerName = (owner.name || owner.email || 'Owner').trim();
+  const reqRef = doc(db, COLLECTIONS.APPROVAL_REQUESTS, request.id);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const reqSnap = await tx.get(reqRef);
+      if (!reqSnap.exists()) {
+        throw new Error('Dokumen pengajuan tidak ditemukan atau sudah dihapus.');
+      }
+      const reqData = reqSnap.data() as Partial<ApprovalRequest>;
+      if (reqData.status !== 'pending') {
+        throw new Error('Pengajuan ini sudah diproses sebelumnya.');
+      }
+      tx.update(reqRef, {
+        status: 'rejected',
+        ownerNote: cleanNote,
+        reviewedAt: nowIso,
+        reviewedBy: reviewerName,
+        reviewedByUid: owner.uid,
+      });
+    });
+
+    return {
+      ...request,
+      status: 'rejected',
+      ownerNote: cleanNote,
+      reviewedAt: nowIso,
+      reviewedBy: reviewerName,
+      reviewedByUid: owner.uid,
+    };
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('tidak ditemukan') || error.message.includes('sudah diproses'))
+    ) {
+      throw error;
+    }
+    throwApprovalPermissionMessage(
+      error,
+      OperationType.UPDATE,
+      `${COLLECTIONS.APPROVAL_REQUESTS}/${request.id}`
+    );
   }
 }
 

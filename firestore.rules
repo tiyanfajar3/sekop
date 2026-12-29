@@ -270,6 +270,38 @@ service cloud.firestore {
         && request.resource.data.updatedByUid is string;
     }
 
+    // ---------- Pengajuan Persetujuan Hapus Struk (approvalRequests/{requestId}) ----------
+    // Kasir boleh membuat pengajuan berstatus 'pending' (alasan min. 5 karakter) dan membaca miliknya sendiri.
+    // Hanya Owner yang boleh melihat semua pengajuan, menyetujui/menolak, dan menghapus transaksi terkait.
+    match /approvalRequests/{requestId} {
+      allow read: if isOwner()
+        || (isKasirOrOwner() && resource.data.requestedByUid == request.auth.uid);
+      allow create: if isKasirOrOwner()
+        && request.resource.data.requestedByUid == request.auth.uid
+        && request.resource.data.type == 'delete_transaction'
+        && request.resource.data.status == 'pending'
+        && request.resource.data.targetId is string
+        && request.resource.data.targetId.size() > 0
+        && request.resource.data.targetId.size() <= 160
+        && request.resource.data.receiptNo is string
+        && request.resource.data.receiptNo.size() > 0
+        && request.resource.data.receiptNo.size() <= 80
+        && request.resource.data.reason is string
+        && request.resource.data.reason.size() >= 5
+        && request.resource.data.reason.size() <= 400
+        && request.resource.data.snapshot is map
+        && request.resource.data.requestedAt is string
+        && (!('reviewedAt' in request.resource.data) || request.resource.data.reviewedAt == null)
+        && (!('reviewedBy' in request.resource.data) || request.resource.data.reviewedBy == null);
+      allow update: if isOwner()
+        && resource.data.status == 'pending'
+        && request.resource.data.status in ['approved', 'rejected']
+        && (!('ownerNote' in request.resource.data)
+          || request.resource.data.ownerNote == null
+          || (request.resource.data.ownerNote is string && request.resource.data.ownerNote.size() <= 300));
+      allow delete: if isOwner();
+    }
+
     // ---------- Karyawan & Absensi / Rekap Upah ----------
     // Owner mengelola seluruh data karyawan. Akun kasir hanya bisa membaca baris miliknya sendiri jika linkedUid cocok.
     match /employees/{employeeId} {

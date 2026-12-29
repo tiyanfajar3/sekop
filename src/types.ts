@@ -308,6 +308,36 @@ export interface OwnerNote {
   updatedByName: string;
 }
 
+export type ApprovalRequestType = 'delete_transaction';
+
+export type ApprovalRequestStatus = 'pending' | 'approved' | 'rejected';
+
+export interface ApprovalRequestSnapshot {
+  total: number;
+  paymentMethod: PaymentMethod;
+  customerName: string;
+  createdAt: string;
+  itemCount?: number;
+}
+
+export interface ApprovalRequest {
+  id: string;
+  type: ApprovalRequestType;
+  status: ApprovalRequestStatus;
+  targetId: string;
+  receiptNo: string;
+  snapshot: ApprovalRequestSnapshot;
+  reason: string;
+  requestedByUid: string;
+  requestedByName: string;
+  requestedByRole?: UserRole;
+  requestedAt: string;
+  ownerNote?: string;
+  reviewedAt?: string | null;
+  reviewedBy?: string | null;
+  reviewedByUid?: string | null;
+}
+
 export type AuditAction =
   | 'auth.login'
   | 'auth.logout'
@@ -315,6 +345,9 @@ export type AuditAction =
   | 'transaction.update'
   | 'transaction_price_overridden'
   | 'transaction.delete'
+  | 'transaction_delete.request'
+  | 'transaction_delete.approve'
+  | 'transaction_delete.reject'
   | 'menu.create'
   | 'menu.update'
   | 'menu.delete'

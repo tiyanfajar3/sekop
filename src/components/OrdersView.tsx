@@ -13,8 +13,11 @@ import {
   ClipboardList,
   Lock,
   RotateCcw,
+  Clock,
+  AlertCircle,
+  Loader2,
 } from 'lucide-react';
-import { MenuItem, Transaction, UserProfile } from '../types';
+import { ApprovalRequest, MenuItem, Transaction, UserProfile } from '../types';
 import {
   formatDateOnly,
   formatDateTime,
@@ -31,9 +34,11 @@ interface OrdersViewProps {
   transactions: Transaction[];
   menuItems: MenuItem[];
   userProfile: UserProfile | null;
+  approvalRequests: ApprovalRequest[];
   onReprintTransaction: (transaction: Transaction) => void;
   onUpdateTransaction: (transaction: Transaction) => Promise<void> | void;
   onDeleteTransaction: (id: string) => void;
+  onRequestDeleteTransaction: (transaction: Transaction, reason: string) => Promise<void>;
 }
 
 type OrderDateMode = 'today' | 'date' | 'range' | 'all';
@@ -75,9 +80,11 @@ export function OrdersView({
   transactions,
   menuItems,
   userProfile,
+  approvalRequests,
   onReprintTransaction,
   onUpdateTransaction,
   onDeleteTransaction,
+  onRequestDeleteTransaction,
 }: OrdersViewProps) {
   const isOwner = Boolean(
     userProfile && userProfile.isActive && userProfile.role === 'owner'
@@ -113,6 +120,34 @@ export function OrdersView({
   // Owner-only edit modal state
   const [editingTrx, setEditingTrx] = useState<Transaction | null>(null);
 
+  // Kasir delete request modal state
+  const [requestDeleteTarget, setRequestDeleteTarget] = useState<Transaction | null>(null);
+  const [requestDeleteReason, setRequestDeleteReason] = useState<string>('');
+  const [requestDeleteError, setRequestDeleteError] = useState<string | null>(null);
+  const [submittingDeleteRequest, setSubmittingDeleteRequest] = useState<boolean>(false);
+
+  // Lookup maps for delete approval status per transaction
+  const { pendingDeleteByTrxId, latestRejectedDeleteByTrxId } = useMemo(() => {
+    const pendingMap = new Map<string, ApprovalRequest>();
+    const rejectedMap = new Map<string, ApprovalRequest>();
+    for (const req of approvalRequests) {
+      if (req.type !== 'delete_transaction' || !req.targetId) continue;
+      if (req.status === 'pending') {
+        if (!pendingMap.has(req.targetId)) {
+          pendingMap.set(req.targetId, req);
+        }
+      } else if (req.status === 'rejected') {
+        const existing = rejectedMap.get(req.targetId);
+        const existingTime = existing?.reviewedAt || existing?.requestedAt || '';
+        const currTime = req.reviewedAt || req.requestedAt || '';
+        if (!existing || currTime > existingTime) {
+          rejectedMap.set(req.targetId, req);
+        }
+      }
+    }
+    return { pendingDeleteByTrxId: pendingMap, latestRejectedDeleteByTrxId: rejectedMap };
+  }, [approvalRequests]);
+
   // Close detail modal on Escape
   useEffect(() => {
     if (!detailTarget) return;
@@ -124,6 +159,48 @@ export function OrdersView({
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
   }, [detailTarget]);
+
+  // Close Kasir delete request modal on Escape
+  useEffect(() => {
+    if (!requestDeleteTarget) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !submittingDeleteRequest) {
+        setRequestDeleteTarget(null);
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [requestDeleteTarget, submittingDeleteRequest]);
+
+  const openRequestDeleteModal = (trx: Transaction) => {
+    setRequestDeleteTarget(trx);
+    setRequestDeleteReason('');
+    setRequestDeleteError(null);
+  };
+
+  const handleSubmitDeleteRequest = async () => {
+    if (!requestDeleteTarget) return;
+    const cleanReason = requestDeleteReason.trim();
+    if (cleanReason.length < 5) {
+      setRequestDeleteError('Alasan penghapusan wajib diisi minimal 5 karakter.');
+      return;
+    }
+    setSubmittingDeleteRequest(true);
+    setRequestDeleteError(null);
+    try {
+      await onRequestDeleteTransaction(requestDeleteTarget, cleanReason);
+      setRequestDeleteTarget(null);
+      setRequestDeleteReason('');
+    } catch (error) {
+      setRequestDeleteError(
+        error instanceof Error
+          ? error.message
+          : 'Gagal mengirim pengajuan hapus struk. Coba lagi.'
+      );
+    } finally {
+      setSubmittingDeleteRequest(false);
+    }
+  };
 
   const todayKey = getLocalDateInput(new Date());
   const defaultRangeStart = getOffsetLocalDateInput(-6);
@@ -595,10 +672,12 @@ export function OrdersView({
               ) : (
                 paginatedOrders.map((trx) => {
                   const totalQty = trx.items.reduce((sum, i) => sum + i.qty, 0);
+                  const pendingDelReq = pendingDeleteByTrxId.get(trx.id);
+                  const rejectedDelReq = latestRejectedDeleteByTrxId.get(trx.id);
                   return (
                     <tr key={trx.id} className="align-top transition-colors hover:bg-[#F9FAFB]">
                       <td className="whitespace-nowrap px-4 py-3.5">
-                        <div className="flex items-center gap-1.5 font-mono text-xs font-bold text-[#111827] tabular-nums">
+                        <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs font-bold text-[#111827] tabular-nums">
                           <span>{trx.receiptNo}</span>
                           {trx.isBackdated && (
                             <span className="rounded border border-[#FCD34D] bg-[#FFFBEB] px-1.5 py-0.5 font-sans text-[10px] font-bold text-[#92400E]">
@@ -609,6 +688,25 @@ export function OrdersView({
                         <div className="mt-0.5 text-[11px] text-[#6B7280] tabular-nums">
                           {formatDateTime(trx.createdAt)}
                         </div>
+                        {pendingDelReq && (
+                          <div className="mt-1 inline-flex items-center gap-1 rounded border border-[#FCD34D] bg-[#FFFBEB] px-1.5 py-0.5 text-[10px] font-bold text-[#92400E]">
+                            <Clock className="h-3 w-3 shrink-0" />
+                            <span>Menunggu Persetujuan Hapus</span>
+                          </div>
+                        )}
+                        {!pendingDelReq && rejectedDelReq && (
+                          <div
+                            className="mt-1 inline-flex items-center gap-1 rounded border border-[#E5E7EB] bg-[#F3F4F6] px-1.5 py-0.5 text-[10px] font-semibold text-[#4B5563]"
+                            title={
+                              rejectedDelReq.ownerNote
+                                ? `Alasan Owner: ${rejectedDelReq.ownerNote}`
+                                : 'Pengajuan hapus sebelumnya ditolak Owner'
+                            }
+                          >
+                            <AlertCircle className="h-3 w-3 shrink-0" />
+                            <span>Pengajuan Hapus Ditolak</span>
+                          </div>
+                        )}
                       </td>
 
                       <td className="px-4 py-3.5">
@@ -681,7 +779,7 @@ export function OrdersView({
                             <Printer className="h-3.5 w-3.5" />
                             <span>Cetak Struk</span>
                           </button>
-                          {isOwner && (
+                          {isOwner ? (
                             <>
                               <button
                                 type="button"
@@ -702,6 +800,25 @@ export function OrdersView({
                                 <Trash2 className="h-3.5 w-3.5" />
                               </button>
                             </>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={Boolean(pendingDelReq)}
+                              onClick={() => openRequestDeleteModal(trx)}
+                              className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 text-xs font-semibold transition-colors ${
+                                pendingDelReq
+                                  ? 'cursor-not-allowed border-[#FCD34D] bg-[#FFFBEB] text-[#92400E] opacity-80'
+                                  : 'border-[#FECACA] bg-white text-[#B91C1C] hover:bg-[#FEF2F2]'
+                              }`}
+                              title={
+                                pendingDelReq
+                                  ? 'Menunggu persetujuan Owner untuk dihapus'
+                                  : 'Ajukan penghapusan struk ke Owner'
+                              }
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              <span>{pendingDelReq ? 'Diajukan' : 'Ajukan Hapus'}</span>
+                            </button>
                           )}
                         </div>
                       </td>
@@ -744,6 +861,8 @@ export function OrdersView({
         ) : (
           paginatedOrders.map((trx) => {
             const totalQty = trx.items.reduce((sum, i) => sum + i.qty, 0);
+            const pendingDelReq = pendingDeleteByTrxId.get(trx.id);
+            const rejectedDelReq = latestRejectedDeleteByTrxId.get(trx.id);
             return (
               <div key={trx.id} className="rounded-xl border border-[#E5E7EB] bg-white p-4">
                 <div className="flex items-start justify-between gap-2">
@@ -753,6 +872,25 @@ export function OrdersView({
                       {trx.isBackdated && (
                         <span className="rounded border border-[#FCD34D] bg-[#FFFBEB] px-1.5 py-0.5 font-sans text-[10px] font-bold text-[#92400E]">
                           Backdate
+                        </span>
+                      )}
+                      {pendingDelReq && (
+                        <span className="inline-flex items-center gap-1 rounded border border-[#FCD34D] bg-[#FFFBEB] px-1.5 py-0.5 font-sans text-[10px] font-bold text-[#92400E]">
+                          <Clock className="h-3 w-3" />
+                          Menunggu Persetujuan Hapus
+                        </span>
+                      )}
+                      {!pendingDelReq && rejectedDelReq && (
+                        <span
+                          className="inline-flex items-center gap-1 rounded border border-[#E5E7EB] bg-[#F3F4F6] px-1.5 py-0.5 font-sans text-[10px] font-semibold text-[#4B5563]"
+                          title={
+                            rejectedDelReq.ownerNote
+                              ? `Alasan Owner: ${rejectedDelReq.ownerNote}`
+                              : 'Pengajuan hapus sebelumnya ditolak Owner'
+                          }
+                        >
+                          <AlertCircle className="h-3 w-3" />
+                          Pengajuan Hapus Ditolak
                         </span>
                       )}
                     </div>
@@ -826,7 +964,7 @@ export function OrdersView({
                     <Printer className="h-3.5 w-3.5" />
                     <span>Cetak Struk</span>
                   </button>
-                  {isOwner && (
+                  {isOwner ? (
                     <>
                       <button
                         type="button"
@@ -845,6 +983,20 @@ export function OrdersView({
                         <Trash2 className="h-4 w-4" />
                       </button>
                     </>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={Boolean(pendingDelReq)}
+                      onClick={() => openRequestDeleteModal(trx)}
+                      className={`inline-flex min-h-[40px] items-center justify-center gap-1 rounded-lg border px-2.5 text-xs font-semibold ${
+                        pendingDelReq
+                          ? 'cursor-not-allowed border-[#FCD34D] bg-[#FFFBEB] text-[#92400E] opacity-80'
+                          : 'border-[#FECACA] bg-white text-[#B91C1C] active:bg-[#FEF2F2]'
+                      }`}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>{pendingDelReq ? 'Diajukan' : 'Ajukan Hapus'}</span>
+                    </button>
                   )}
                 </div>
               </div>
@@ -1109,6 +1261,144 @@ export function OrdersView({
           }}
           onCancel={() => setDeleteTarget(null)}
         />
+      )}
+
+      {/* Kasir Request Delete Transaction Modal */}
+      {!isOwner && requestDeleteTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="request-delete-title"
+          onClick={() => {
+            if (!submittingDeleteRequest) setRequestDeleteTarget(null);
+          }}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-2xl sm:p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3
+                  id="request-delete-title"
+                  className="font-display text-base font-bold text-[#111827] sm:text-lg"
+                >
+                  Ajukan Hapus Struk
+                </h3>
+                <p className="mt-0.5 text-xs text-[#6B7280]">
+                  Permohonan akan dikirim ke Owner untuk ditinjau sebelum struk dihapus.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={submittingDeleteRequest}
+                onClick={() => setRequestDeleteTarget(null)}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#111827]"
+                aria-label="Tutup dialog pengajuan hapus"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Receipt Summary */}
+            <div className="mt-4 space-y-1.5 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#6B7280]">No. Struk</span>
+                <span className="font-mono font-bold text-[#111827] tabular-nums">
+                  {requestDeleteTarget.receiptNo}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#6B7280]">Customer</span>
+                <span className="font-semibold text-[#111827]">
+                  {requestDeleteTarget.customerName || 'Umum'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#6B7280]">Total &amp; Metode</span>
+                <span className="font-mono font-bold text-[#111827] tabular-nums">
+                  {formatRupiah(requestDeleteTarget.total)} ·{' '}
+                  <span className="font-sans font-semibold text-[#4B5563]">
+                    {formatPaymentMethodLabel(requestDeleteTarget.paymentMethod)}
+                  </span>
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#6B7280]">Waktu Transaksi</span>
+                <span className="font-medium text-[#374151] tabular-nums">
+                  {formatDateTime(requestDeleteTarget.createdAt)}
+                </span>
+              </div>
+            </div>
+
+            {/* Reason Textarea */}
+            <div className="mt-4">
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <label
+                  htmlFor="delete-request-reason"
+                  className="text-xs font-semibold text-[#111827]"
+                >
+                  Alasan Penghapusan <span className="text-[#B91C1C]">*</span>
+                </label>
+                <span
+                  className={`text-[11px] font-medium tabular-nums ${
+                    requestDeleteReason.trim().length >= 5
+                      ? 'text-[#0F766E]'
+                      : 'text-[#6B7280]'
+                  }`}
+                >
+                  {requestDeleteReason.trim().length}/400 (min. 5)
+                </span>
+              </div>
+              <textarea
+                id="delete-request-reason"
+                value={requestDeleteReason}
+                onChange={(e) => {
+                  setRequestDeleteReason(e.target.value);
+                  if (requestDeleteError) setRequestDeleteError(null);
+                }}
+                rows={3}
+                maxLength={400}
+                disabled={submittingDeleteRequest}
+                placeholder="Contoh: Double input pesanan atas nama Budi, transaksi asli sudah tercatat di struk sebelumnya."
+                className="w-full resize-none rounded-xl border border-[#D1D5DB] bg-white px-3 py-2.5 text-xs text-[#111827] placeholder:text-[#9CA3AF] focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none disabled:bg-[#F3F4F6]"
+              />
+              {requestDeleteError && (
+                <p className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-[#B91C1C]">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                  <span>{requestDeleteError}</span>
+                </p>
+              )}
+            </div>
+
+            <div className="mt-5 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={submittingDeleteRequest}
+                onClick={() => setRequestDeleteTarget(null)}
+                className="min-h-[40px] rounded-lg border border-[#D1D5DB] bg-white px-4 text-xs font-semibold text-[#374151] transition-colors hover:bg-[#F3F4F6] disabled:opacity-60"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={
+                  submittingDeleteRequest || requestDeleteReason.trim().length < 5
+                }
+                onClick={() => void handleSubmitDeleteRequest()}
+                className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg bg-[#B91C1C] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#991B1B] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {submittingDeleteRequest ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Trash2 className="h-3.5 w-3.5" />
+                )}
+                <span>Kirim Pengajuan Hapus</span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
