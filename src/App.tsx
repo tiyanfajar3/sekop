@@ -26,6 +26,8 @@ import {
   ChevronDown,
 } from 'lucide-react';
 import {
+  AnnouncementItem,
+  AnnouncementType,
   AppTab,
   ApprovalRequest,
   ApprovalRequestTransactionState,
@@ -176,6 +178,12 @@ import {
   deleteStockItemDoc,
   submitStockOpnameAtomic,
   deleteStockOpnameLogDoc,
+  subscribeAnnouncements,
+  createAnnouncementDoc,
+  updateAnnouncementDoc,
+  deleteAnnouncementDoc,
+  publishPublicMenuAnnouncement,
+  updateLastSeenAnnouncementAtDoc,
 } from './lib/firestoreService';
 import {
   DEFAULT_EMPLOYEE_WAGES,
@@ -202,6 +210,7 @@ import { ProfilePhotoLightbox } from './components/ProfilePhotoLightbox';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { CelebrationBurst } from './components/CelebrationBurst';
 import { LogoutConfirmModal } from './components/LogoutConfirmModal';
+import { AnnouncementsPopover } from './components/AnnouncementsPopover';
 import { useOwnerIdleLock } from './hooks/useOwnerIdleLock';
 import firestoreRulesText from '../firestore.rules?raw';
 
@@ -259,6 +268,8 @@ export default function App() {
   const [myEmployeeDoc, setMyEmployeeDoc] = useState<EmployeeItem | null>(null);
   const [kasirNotes, setKasirNotes] = useState<KasirNote[]>([]);
   const [myKasirNotes, setMyKasirNotes] = useState<KasirNote[]>([]);
+  const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
+  const [lastSeenAnnouncementAt, setLastSeenAnnouncementAt] = useState<string | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [qrisImage, setQrisImage] = useState<string | null>(() => loadQrisImage());
   const [paperSize, setPaperSize] = useState<ThermalPaperSize>(() => loadPaperSize());
@@ -412,6 +423,8 @@ export default function App() {
         setCashierUsers([]);
         setKasirNotes([]);
         setMyKasirNotes([]);
+        setAnnouncements([]);
+        setLastSeenAnnouncementAt(null);
         setAuditLogs([]);
         setIsOwnerLocked(false);
         setActiveTab('kasir');
@@ -671,6 +684,15 @@ export default function App() {
           })
         : () => {};
 
+    // Open crew announcements (safe for both Kasir & Owner; NEVER contains internal Owner data)
+    const unsubAnnouncements = subscribeAnnouncements({
+      onData: (items, fromCache) => {
+        setAnnouncements(items);
+        clearSyncError('announcements', fromCache);
+      },
+      onError: (error) => recordSyncError('announcements', error),
+    });
+
     return () => {
       unsubCategories();
       unsubMenus();
@@ -682,8 +704,33 @@ export default function App() {
       unsubMyEmployee();
       unsubMyAttendance();
       unsubMyKasirNotes();
+      unsubAnnouncements();
     };
   }, [uid, isStaffActive, userProfile?.role]);
+
+  // Load newest lastSeenAnnouncementAt cursor across localStorage and users/{uid}
+  useEffect(() => {
+    if (!uid) {
+      setLastSeenAnnouncementAt(null);
+      return;
+    }
+    let localIso: string | null = null;
+    try {
+      localIso = window.localStorage.getItem(`sekop_last_seen_announcement_${uid}`);
+    } catch {
+      localIso = null;
+    }
+    const profileIso = userProfile?.lastSeenAnnouncementAt ?? null;
+    const localMs = localIso ? new Date(localIso).getTime() : 0;
+    const profileMs = profileIso ? new Date(profileIso).getTime() : 0;
+    if (profileMs > localMs && profileIso) {
+      setLastSeenAnnouncementAt(profileIso);
+    } else if (localIso && Number.isFinite(localMs) && localMs > 0) {
+      setLastSeenAnnouncementAt(localIso);
+    } else {
+      setLastSeenAnnouncementAt(null);
+    }
+  }, [uid, userProfile?.lastSeenAnnouncementAt]);
 
   // Real-time Firestore listeners for Owner-only collections (wallets, mutations, employees, attendance, kasirNotes, auditLogs)
   useEffect(() => {
@@ -909,6 +956,8 @@ export default function App() {
     setCashierUsers([]);
     setKasirNotes([]);
     setMyKasirNotes([]);
+    setAnnouncements([]);
+    setLastSeenAnnouncementAt(null);
     setAuditLogs([]);
     setIsOwnerLocked(false);
     setSyncErrors({});
@@ -1336,7 +1385,7 @@ export default function App() {
     showToast(`Pengajuan edit struk ${req.receiptNo} ditolak`);
   };
 
-  // Menu CRUD handlers (Owner only -> Firestore)
+  // Menu CRUD handlers (Owner only -> Firestore + public announcement without fee/internal data)
   const handleAddMenu = (item: MenuItem) => {
     if (!ensureOwnerWritable()) return;
     void upsertMenuDoc(item)
@@ -1347,6 +1396,15 @@ export default function App() {
           targetId: item.id,
           summary: `Tambah menu "${item.name}" (${item.category}) · Rp ${Math.round(item.price).toLocaleString('id-ID')}`,
         });
+        void publishPublicMenuAnnouncement(
+          {
+            menuId: item.id,
+            menuAction: 'create',
+            title: `Menu baru: ${item.name}`,
+            content: `Kategori ${item.category} · Harga jual Rp ${Math.round(item.price).toLocaleString('id-ID')} (${item.available ? 'Tersedia' : 'Habis'}).`,
+          },
+          userProfile
+        );
         showToast(`Menu "${item.name}" ditambahkan`);
       })
       .catch((error) => showToast(formatFirebaseErrorMessage(error)));
@@ -1354,6 +1412,7 @@ export default function App() {
 
   const handleUpdateMenu = (updated: MenuItem) => {
     if (!ensureOwnerWritable()) return;
+    const previous = menuItems.find((m) => m.id === updated.id) ?? null;
     setCart((prev) =>
       prev
         .map((c) =>
@@ -1376,6 +1435,40 @@ export default function App() {
           targetId: updated.id,
           summary: `Edit menu "${updated.name}" (${updated.category}) · Rp ${Math.round(updated.price).toLocaleString('id-ID')}`,
         });
+        // Only publish public announcement when customer-facing fields changed (NEVER leak fee-only edits)
+        const priceChanged = previous ? previous.price !== updated.price : true;
+        const nameChanged = previous ? previous.name !== updated.name : false;
+        const categoryChanged = previous ? previous.category !== updated.category : false;
+        const availChanged = previous ? previous.available !== updated.available : false;
+        if (priceChanged || nameChanged || categoryChanged || availChanged) {
+          const detailLines: string[] = [];
+          if (priceChanged && previous) {
+            detailLines.push(
+              `Harga: Rp ${Math.round(previous.price).toLocaleString('id-ID')} → Rp ${Math.round(updated.price).toLocaleString('id-ID')}`
+            );
+          } else {
+            detailLines.push(
+              `Harga jual: Rp ${Math.round(updated.price).toLocaleString('id-ID')}`
+            );
+          }
+          if (categoryChanged) {
+            detailLines.push(`Kategori: ${updated.category}`);
+          }
+          if (availChanged) {
+            detailLines.push(`Status: ${updated.available ? 'Tersedia' : 'Habis'}`);
+          }
+          void publishPublicMenuAnnouncement(
+            {
+              menuId: updated.id,
+              menuAction: 'update',
+              title: priceChanged
+                ? `Perubahan harga: ${updated.name}`
+                : `Update menu: ${updated.name}`,
+              content: detailLines.join(' · '),
+            },
+            userProfile
+          );
+        }
         showToast(`Menu "${updated.name}" diperbarui`);
       })
       .catch((error) => showToast(formatFirebaseErrorMessage(error)));
@@ -1393,7 +1486,18 @@ export default function App() {
           targetId: id,
           summary: `Hapus menu "${target?.name || id}"`,
         });
-        if (target) showToast(`Menu "${target.name}" dihapus`);
+        if (target) {
+          void publishPublicMenuAnnouncement(
+            {
+              menuId: id,
+              menuAction: 'delete',
+              title: `Menu dihapus: ${target.name}`,
+              content: `Menu "${target.name}" (${target.category}) sudah tidak tersedia di katalog kasir.`,
+            },
+            userProfile
+          );
+          showToast(`Menu "${target.name}" dihapus`);
+        }
       })
       .catch((error) => showToast(formatFirebaseErrorMessage(error)));
   };
@@ -1414,8 +1518,104 @@ export default function App() {
           targetId: id,
           summary: `Ubah status "${target.name}" menjadi ${nextAvailable ? 'Tersedia' : 'Habis'}`,
         });
+        void publishPublicMenuAnnouncement(
+          {
+            menuId: id,
+            menuAction: 'toggle',
+            title: `Status menu: ${target.name}`,
+            content: `Menu "${target.name}" sekarang ditandai ${nextAvailable ? 'Tersedia' : 'Habis'}.`,
+          },
+          userProfile
+        );
       })
       .catch((error) => showToast(formatFirebaseErrorMessage(error)));
+  };
+
+  // Open crew announcements handlers (read-cursor for all staff; CRUD for Owner only)
+  const handleMarkAllAnnouncementsRead = () => {
+    if (!uid) return;
+    const newestCreatedAt = announcements[0]?.createdAt ?? new Date().toISOString();
+    const nowIso = new Date().toISOString();
+    const cursorIso =
+      new Date(newestCreatedAt).getTime() > new Date(nowIso).getTime()
+        ? newestCreatedAt
+        : nowIso;
+    setLastSeenAnnouncementAt(cursorIso);
+    try {
+      window.localStorage.setItem(`sekop_last_seen_announcement_${uid}`, cursorIso);
+    } catch {
+      // Ignore storage quota errors
+    }
+    void updateLastSeenAnnouncementAtDoc(uid, cursorIso);
+  };
+
+  const handleCreateAnnouncement = async (payload: {
+    type: Exclude<AnnouncementType, 'menu_update'>;
+    title: string;
+    content: string;
+  }): Promise<void> => {
+    if (!ensureOwnerWritable()) {
+      throw new Error('Hanya Owner yang dapat mengirim pengumuman.');
+    }
+    const created = await createAnnouncementDoc(payload, userProfile);
+    setAnnouncements((prev) =>
+      [created, ...prev.filter((a) => a.id !== created.id)].sort((a, b) =>
+        b.createdAt.localeCompare(a.createdAt)
+      )
+    );
+    void logAuditEvent(userProfile, {
+      action: 'announcement.create',
+      targetType: 'announcements',
+      targetId: created.id,
+      summary: `Kirim pengumuman "${created.title}" (${created.type})`,
+    });
+    showToast('Pengumuman terbuka dikirim ke seluruh kru');
+  };
+
+  const handleUpdateAnnouncement = async (
+    id: string,
+    payload: { type: AnnouncementType; title: string; content: string }
+  ): Promise<void> => {
+    if (!ensureOwnerWritable()) {
+      throw new Error('Hanya Owner yang dapat mengedit pengumuman.');
+    }
+    await updateAnnouncementDoc(id, payload, userProfile);
+    setAnnouncements((prev) =>
+      prev.map((a) =>
+        a.id === id
+          ? {
+              ...a,
+              type: payload.type,
+              title: payload.title.trim(),
+              content: payload.content.trim(),
+              updatedAt: new Date().toISOString(),
+            }
+          : a
+      )
+    );
+    void logAuditEvent(userProfile, {
+      action: 'announcement.update',
+      targetType: 'announcements',
+      targetId: id,
+      summary: `Edit pengumuman "${payload.title}"`,
+    });
+    showToast('Pengumuman diperbarui');
+  };
+
+  const handleDeleteAnnouncement = async (id: string): Promise<void> => {
+    if (!ensureOwnerWritable()) {
+      throw new Error('Hanya Owner yang dapat menghapus pengumuman.');
+    }
+    const target = announcements.find((a) => a.id === id);
+    await deleteAnnouncementDoc(id, userProfile);
+    setAnnouncements((prev) => prev.filter((a) => a.id !== id));
+    void logAuditEvent(userProfile, {
+      action: 'announcement.delete',
+      targetType: 'announcements',
+      targetId: id,
+      summary: `Hapus pengumuman "${target?.title || id}"`,
+    });
+    showToast('Pengumuman dihapus');
   };
 
   // Category CRUD handlers (Owner only -> Firestore batch sync)
@@ -2671,7 +2871,7 @@ export default function App() {
       >
       {/* Sticky Top Header (3-zone contract) */}
       <header className="no-print sticky top-0 z-40 h-[61px] border-b border-[#E5E7EB] bg-white/95 backdrop-blur-sm print:hidden">
-        <div className="mx-auto flex h-full w-full max-w-[1440px] items-center justify-between gap-3 px-4 sm:gap-5 sm:px-6 lg:gap-8">
+        <div className="mx-auto flex h-full w-full max-w-[1440px] items-center justify-between gap-2 px-3 sm:gap-3 sm:px-4 lg:gap-6 lg:px-6">
           {/* Zone 1: Single-line Brand */}
           <button
             type="button"
@@ -2679,10 +2879,10 @@ export default function App() {
               setOpenOwnerNavGroup(null);
               setActiveTab(isOwnerRole ? 'dashboard' : 'kasir');
             }}
-            className="flex shrink-0 items-center gap-2.5 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0F766E]"
+            className="flex shrink-0 items-center gap-2 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0F766E] sm:gap-2.5"
           >
             <SekopLogo className="h-8 w-8 shrink-0" />
-            <span className="font-display text-xl font-bold tracking-tight text-[#111827]">
+            <span className="font-display text-lg font-bold tracking-tight text-[#111827] sm:text-xl">
               Sekop
             </span>
           </button>
@@ -2691,7 +2891,7 @@ export default function App() {
           {isOwnerRole ? (
             <nav
               ref={ownerNavRef}
-              className="hidden shrink-0 items-center gap-3.5 md:flex lg:gap-6"
+              className="hidden shrink-0 items-center gap-2.5 md:flex lg:gap-6"
               aria-label="Navigasi utama owner"
             >
               <button
@@ -2829,8 +3029,8 @@ export default function App() {
             </nav>
           )}
 
-          {/* Zone 3: Install button + Active User Name + Connection status + Logout button */}
-          <div className="flex shrink-0 items-center gap-2">
+          {/* Zone 3: Install button + Active User Name + Bell Notifications + Connection status + Logout button */}
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <PWAInstallButton />
 
             {userProfile?.name && (
@@ -2854,14 +3054,25 @@ export default function App() {
                     />
                   </button>
                 )}
-                <span className="hidden max-w-[140px] truncate text-xs font-semibold text-[#374151] lg:inline">
+                <span className="hidden max-w-[130px] truncate text-xs font-semibold text-[#374151] xl:inline">
                   {userProfile.name}
                 </span>
               </div>
             )}
 
+            <AnnouncementsPopover
+              announcements={announcements}
+              lastSeenAt={lastSeenAnnouncementAt}
+              userProfile={userProfile}
+              onMarkAllRead={handleMarkAllAnnouncementsRead}
+              onCreateAnnouncement={handleCreateAnnouncement}
+              onUpdateAnnouncement={handleUpdateAnnouncement}
+              onDeleteAnnouncement={handleDeleteAnnouncement}
+              onBeforeOpen={() => setOpenOwnerNavGroup(null)}
+            />
+
             <span
-              className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-semibold whitespace-nowrap ${statusMeta.cls}`}
+              className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border px-2 text-[11px] font-semibold whitespace-nowrap sm:px-2.5 ${statusMeta.cls}`}
               title={lastSyncError || `Role aktif: ${userProfile?.role ?? '-'}`}
             >
               {effectiveConnectionStatus === 'online' ? (

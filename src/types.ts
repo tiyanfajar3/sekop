@@ -154,6 +154,7 @@ export interface UserProfile {
   resetRequestedAt?: string | null;
   resetRequestedBy?: string | null;
   resetCompletedAt?: string | null;
+  lastSeenAnnouncementAt?: string | null;
 }
 
 export interface AppSettingsDoc {
@@ -309,6 +310,23 @@ export interface OwnerNote {
   updatedByName: string;
 }
 
+export type AnnouncementType = 'info' | 'shift' | 'holiday' | 'menu_update';
+
+export type AnnouncementMenuAction = 'create' | 'update' | 'delete' | 'toggle';
+
+export interface AnnouncementItem {
+  id: string;
+  type: AnnouncementType;
+  title: string;
+  content: string;
+  createdAt: string;
+  createdByUid: string;
+  createdByName: string;
+  updatedAt?: string;
+  menuId?: string | null;
+  menuAction?: AnnouncementMenuAction | null;
+}
+
 export type StockUnit = 'pcs' | 'gr' | 'pack' | 'box' | 'ml' | 'liter';
 
 export interface StockItem {
@@ -455,6 +473,9 @@ export type AuditAction =
   | 'kasir_note.create'
   | 'kasir_note.update'
   | 'kasir_note.delete'
+  | 'announcement.create'
+  | 'announcement.update'
+  | 'announcement.delete'
   | 'password_changed'
   | 'profile_updated'
   | 'seed.catalog';

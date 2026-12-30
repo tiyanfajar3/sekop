@@ -59,6 +59,7 @@ service cloud.firestore {
             'photoUrl',
             'socialLinks',
             'mustChangePassword',
+            'lastSeenAnnouncementAt',
             'updatedAt',
             'updatedBy'
           ])
@@ -87,6 +88,14 @@ service cloud.firestore {
             !('mustChangePassword' in request.resource.data)
             || request.resource.data.mustChangePassword == false
             || request.resource.data.mustChangePassword == resource.data.get('mustChangePassword', false)
+          )
+          && (
+            !('lastSeenAnnouncementAt' in request.resource.data)
+            || request.resource.data.lastSeenAnnouncementAt == null
+            || (
+              request.resource.data.lastSeenAnnouncementAt is string
+              && request.resource.data.lastSeenAnnouncementAt.size() <= 40
+            )
           )
           && (
             !('updatedAt' in request.resource.data)
@@ -490,6 +499,41 @@ service cloud.firestore {
         && request.resource.data.isActive is bool
         && request.resource.data.createdByUid is string
         && request.resource.data.updatedByUid is string;
+      allow delete: if isOwner();
+    }
+
+    // ---------- Pengumuman & Update Terbuka Kru (announcements/{announcementId}) ----------
+    // Semua kru aktif (Kasir & Owner) boleh membaca pengumuman terbuka & ringkasan perubahan menu publik.
+    // Hanya Owner yang boleh membuat, mengubah, atau menghapus pengumuman.
+    match /announcements/{announcementId} {
+      allow read: if isKasirOrOwner();
+      allow create, update: if isOwner()
+        && request.resource.data.type in ['info', 'shift', 'holiday', 'menu_update']
+        && request.resource.data.title is string
+        && request.resource.data.title.size() > 0
+        && request.resource.data.title.size() <= 120
+        && request.resource.data.content is string
+        && request.resource.data.content.size() > 0
+        && request.resource.data.content.size() <= 600
+        && request.resource.data.createdAt is string
+        && request.resource.data.createdByUid is string
+        && request.resource.data.createdByName is string
+        && request.resource.data.createdByName.size() <= 120
+        && (
+          !('updatedAt' in request.resource.data)
+          || request.resource.data.updatedAt == null
+          || request.resource.data.updatedAt is string
+        )
+        && (
+          !('menuId' in request.resource.data)
+          || request.resource.data.menuId == null
+          || (request.resource.data.menuId is string && request.resource.data.menuId.size() <= 120)
+        )
+        && (
+          !('menuAction' in request.resource.data)
+          || request.resource.data.menuAction == null
+          || request.resource.data.menuAction in ['create', 'update', 'delete', 'toggle']
+        );
       allow delete: if isOwner();
     }
 

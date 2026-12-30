@@ -22,6 +22,9 @@ import {
 } from 'firebase/auth';
 import { auth, db, OperationType, buildFirestoreErrorInfo } from './firebase';
 import {
+  AnnouncementItem,
+  AnnouncementMenuAction,
+  AnnouncementType,
   AppSettingsDoc,
   ApprovalRequest,
   ApprovalRequestStatus,
@@ -86,6 +89,7 @@ export const COLLECTIONS = {
   SETTINGS: 'settings',
   USERS: 'users',
   KASIR_NOTES: 'kasirNotes',
+  ANNOUNCEMENTS: 'announcements',
   AUDIT_LOGS: 'auditLogs',
 } as const;
 
@@ -141,6 +145,10 @@ export async function fetchUserProfile(uid: string): Promise<UserProfileResult> 
           typeof data.resetRequestedBy === 'string' ? data.resetRequestedBy : null,
         resetCompletedAt:
           typeof data.resetCompletedAt === 'string' ? data.resetCompletedAt : null,
+        lastSeenAnnouncementAt:
+          typeof data.lastSeenAnnouncementAt === 'string'
+            ? data.lastSeenAnnouncementAt
+            : null,
       },
     };
   } catch (error) {
@@ -187,6 +195,10 @@ export function subscribeUserProfile(
               typeof data.resetRequestedBy === 'string' ? data.resetRequestedBy : null,
             resetCompletedAt:
               typeof data.resetCompletedAt === 'string' ? data.resetCompletedAt : null,
+            lastSeenAnnouncementAt:
+              typeof data.lastSeenAnnouncementAt === 'string'
+                ? data.lastSeenAnnouncementAt
+                : null,
           },
         },
         fromCache
@@ -3886,6 +3898,232 @@ export async function deleteStockOpnameLogDoc(
     );
   }
 }
+
+// ---------- Open Crew Announcements & Public Menu Updates (announcements/{id}) ----------
+
+const VALID_ANNOUNCEMENT_TYPES: AnnouncementType[] = [
+  'info',
+  'shift',
+  'holiday',
+  'menu_update',
+];
+
+const VALID_MENU_ACTIONS: AnnouncementMenuAction[] = [
+  'create',
+  'update',
+  'delete',
+  'toggle',
+];
+
+function normalizeAnnouncement(id: string, raw: Partial<AnnouncementItem>): AnnouncementItem {
+  const nowIso = new Date().toISOString();
+  const type: AnnouncementType = VALID_ANNOUNCEMENT_TYPES.includes(
+    raw.type as AnnouncementType
+  )
+    ? (raw.type as AnnouncementType)
+    : 'info';
+  const menuAction: AnnouncementMenuAction | null = VALID_MENU_ACTIONS.includes(
+    raw.menuAction as AnnouncementMenuAction
+  )
+    ? (raw.menuAction as AnnouncementMenuAction)
+    : null;
+  return {
+    id,
+    type,
+    title: typeof raw.title === 'string' ? raw.title.trim() : '',
+    content: typeof raw.content === 'string' ? raw.content.trim() : '',
+    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : nowIso,
+    createdByUid: typeof raw.createdByUid === 'string' ? raw.createdByUid : '',
+    createdByName:
+      typeof raw.createdByName === 'string' && raw.createdByName.trim()
+        ? raw.createdByName.trim()
+        : 'Owner',
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined,
+    menuId: typeof raw.menuId === 'string' ? raw.menuId : null,
+    menuAction,
+  };
+}
+
+function throwAnnouncementPermissionMessage(
+  error: unknown,
+  op: OperationType,
+  path: string
+): never {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code)
+      : '';
+  const msg = error instanceof Error ? error.message : String(error);
+  if (code === 'permission-denied' || msg.includes('Missing or insufficient permissions')) {
+    throw new Error(
+      'Izin koleksi announcements belum aktif di project sekop-f4079. Klik "Salin Firestore Rules" di menu Pengaturan Owner, lalu tempel & Publish di Firebase Console.'
+    );
+  }
+  logAndExtract(error, op, path);
+  throw error;
+}
+
+export function subscribeAnnouncements({
+  onData,
+  onError,
+}: SnapshotCallbacks<AnnouncementItem>): Unsubscribe {
+  const path = COLLECTIONS.ANNOUNCEMENTS;
+  const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(80));
+  return onSnapshot(
+    q,
+    { includeMetadataChanges: true },
+    (snap) => {
+      const list = snap.docs
+        .map((d) => normalizeAnnouncement(d.id, d.data() as Partial<AnnouncementItem>))
+        .filter((item) => item.title.length > 0 && item.content.length > 0);
+      onData(list, snap.metadata.fromCache);
+    },
+    (error) => {
+      const msg = logAndExtract(error, OperationType.LIST, path);
+      onError(error, msg);
+    }
+  );
+}
+
+export interface AnnouncementPayload {
+  type: AnnouncementType;
+  title: string;
+  content: string;
+  menuId?: string | null;
+  menuAction?: AnnouncementMenuAction | null;
+}
+
+export async function createAnnouncementDoc(
+  payload: AnnouncementPayload,
+  actor: UserProfile | null | undefined
+): Promise<AnnouncementItem> {
+  const owner = assertActiveOwner(actor, 'membuat pengumuman terbuka');
+  const cleanTitle = payload.title.trim().slice(0, 120);
+  const cleanContent = payload.content.trim().slice(0, 600);
+  if (!cleanTitle) {
+    throw new Error('Judul pengumuman tidak boleh kosong.');
+  }
+  if (!cleanContent) {
+    throw new Error('Isi pengumuman tidak boleh kosong.');
+  }
+  const cleanType: AnnouncementType = VALID_ANNOUNCEMENT_TYPES.includes(payload.type)
+    ? payload.type
+    : 'info';
+  const nowIso = new Date().toISOString();
+  const id = `ann_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const docData: AnnouncementItem = {
+    id,
+    type: cleanType,
+    title: cleanTitle,
+    content: cleanContent,
+    createdAt: nowIso,
+    createdByUid: owner.uid,
+    createdByName: (owner.name || owner.email || 'Owner').trim().slice(0, 120),
+    updatedAt: nowIso,
+    menuId: payload.menuId ? payload.menuId.slice(0, 120) : null,
+    menuAction:
+      payload.menuAction && VALID_MENU_ACTIONS.includes(payload.menuAction)
+        ? payload.menuAction
+        : null,
+  };
+  const path = `${COLLECTIONS.ANNOUNCEMENTS}/${id}`;
+  try {
+    await setDoc(doc(db, COLLECTIONS.ANNOUNCEMENTS, id), docData);
+    return docData;
+  } catch (error) {
+    throwAnnouncementPermissionMessage(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateAnnouncementDoc(
+  id: string,
+  payload: Pick<AnnouncementPayload, 'type' | 'title' | 'content'>,
+  actor: UserProfile | null | undefined
+): Promise<void> {
+  assertActiveOwner(actor, 'memperbarui pengumuman terbuka');
+  const cleanTitle = payload.title.trim().slice(0, 120);
+  const cleanContent = payload.content.trim().slice(0, 600);
+  if (!cleanTitle || !cleanContent) {
+    throw new Error('Judul dan isi pengumuman wajib diisi.');
+  }
+  const cleanType: AnnouncementType = VALID_ANNOUNCEMENT_TYPES.includes(payload.type)
+    ? payload.type
+    : 'info';
+  const path = `${COLLECTIONS.ANNOUNCEMENTS}/${id}`;
+  try {
+    await updateDoc(doc(db, COLLECTIONS.ANNOUNCEMENTS, id), {
+      type: cleanType,
+      title: cleanTitle,
+      content: cleanContent,
+      updatedAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    throwAnnouncementPermissionMessage(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteAnnouncementDoc(
+  id: string,
+  actor: UserProfile | null | undefined
+): Promise<void> {
+  assertActiveOwner(actor, 'menghapus pengumuman terbuka');
+  const path = `${COLLECTIONS.ANNOUNCEMENTS}/${id}`;
+  try {
+    await deleteDoc(doc(db, COLLECTIONS.ANNOUNCEMENTS, id));
+  } catch (error) {
+    throwAnnouncementPermissionMessage(error, OperationType.DELETE, path);
+  }
+}
+
+/**
+ * Non-blocking helper to publish public-safe catalog updates (NO fee, margin, HPP, or internal notes).
+ * Silently warns if Firestore Rules haven't been republished yet so menu CRUD is never interrupted.
+ */
+export async function publishPublicMenuAnnouncement(
+  payload: {
+    menuId: string;
+    menuAction: AnnouncementMenuAction;
+    title: string;
+    content: string;
+  },
+  actor: UserProfile | null | undefined
+): Promise<void> {
+  if (!actor || !actor.isActive || actor.role !== 'owner') return;
+  try {
+    await createAnnouncementDoc(
+      {
+        type: 'menu_update',
+        title: payload.title,
+        content: payload.content,
+        menuId: payload.menuId,
+        menuAction: payload.menuAction,
+      },
+      actor
+    );
+  } catch (error) {
+    console.warn('Public menu announcement skipped:', error);
+  }
+}
+
+/**
+ * Persist read cursor on users/{uid} when rules permit (caller should also store in localStorage).
+ */
+export async function updateLastSeenAnnouncementAtDoc(
+  uid: string,
+  isoTimestamp: string
+): Promise<void> {
+  if (!uid || !isoTimestamp) return;
+  try {
+    await updateDoc(doc(db, COLLECTIONS.USERS, uid), {
+      lastSeenAnnouncementAt: isoTimestamp.slice(0, 40),
+      updatedAt: isoTimestamp,
+      updatedBy: uid,
+    });
+  } catch (error) {
+    console.warn('Sync lastSeenAnnouncementAt skipped (fallback localStorage active):', error);
+  }
+}
+
 
 
 
