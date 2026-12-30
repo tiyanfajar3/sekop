@@ -319,9 +319,9 @@ export function PosView({
   };
 
   const orderPanelContent = (
-    <div className="flex h-full flex-col bg-white">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-white">
       {/* Order Panel Header */}
-      <div className="flex items-center justify-between border-b border-[#E5E7EB] px-4 py-3.5 sm:px-5">
+      <div className="flex shrink-0 items-center justify-between border-b border-[#E5E7EB] px-4 py-3 sm:px-5">
         <div>
           <h2 className="font-display text-base font-bold text-[#111827]">Pesanan Saat Ini</h2>
           <p className="text-xs text-[#6B7280] tabular-nums">
@@ -342,7 +342,7 @@ export function PosView({
             <button
               type="button"
               onClick={() => setMobileCartOpen(false)}
-              className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#E5E7EB] text-[#4B5563] hover:bg-[#F3F4F6] lg:hidden"
+              className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#E5E7EB] text-[#4B5563] transition-colors hover:bg-[#F3F4F6] active:scale-[0.96] lg:hidden"
               aria-label="Tutup keranjang"
             >
               <X className="h-4 w-4" />
@@ -352,7 +352,7 @@ export function PosView({
       </div>
 
       {/* Scrollable Body: Cart Items + Customer + Payment Method + Cash/QRIS */}
-      <div className="pos-scroll flex-1 overflow-y-auto px-4 py-3 sm:px-5">
+      <div className="pos-scroll min-h-0 flex-1 space-y-3 overflow-y-auto p-4 sm:px-5">
         {cart.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-7 text-center">
             <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#F3F4F6] text-[#6B7280]">
@@ -765,7 +765,7 @@ export function PosView({
               </div>
             </div>
           ) : (
-            <div className="mt-4 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-4 text-center">
+            <div className="mt-3 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3 text-center lg:mt-4 lg:p-4">
               <div className="text-xs font-semibold text-[#111827]">Scan QRIS Sekop</div>
               <p className="mt-0.5 text-[11px] text-[#6B7280]">
                 Nominal dibayar:{' '}
@@ -774,28 +774,28 @@ export function PosView({
                 </span>
               </p>
 
-              <div className="mt-3 flex justify-center">
+              <div className="mt-2.5 flex justify-center lg:mt-3">
                 {qrisImage ? (
                   <img
                     src={qrisImage}
                     alt="QRIS Pembayaran Sekop"
-                    className="h-48 w-48 rounded-xl border border-[#E5E7EB] bg-white object-contain p-2"
+                    className="h-40 w-40 max-w-[168px] rounded-xl border border-[#E5E7EB] bg-white object-contain p-1.5 lg:h-48 lg:w-48 lg:max-w-[200px] lg:p-2"
                   />
                 ) : (
-                  <SekopQrPlaceholder className="h-44 w-44" />
+                  <SekopQrPlaceholder className="h-36 w-36 max-w-[160px] lg:h-44 lg:w-44 lg:max-w-[180px]" />
                 )}
               </div>
 
-              <p className="mt-2.5 text-[11px] text-[#6B7280]">
+              <p className="mt-2 text-[11px] leading-snug text-[#6B7280] lg:mt-2.5">
                 {qrisImage
-                  ? 'Pastikan pembayaran berhasil masuk sebelum memproses transaksi.'
+                  ? 'Pastikan pembayaran masuk sebelum konfirmasi.'
                   : 'QR placeholder aktif. Owner dapat mengunggah QRIS asli di pengaturan.'}
               </p>
 
               <button
                 type="button"
                 onClick={onOpenQrisSettings}
-                className="mt-3 inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#D1D5DB] bg-white px-3 text-xs font-semibold text-[#374151] transition-colors hover:bg-[#F3F4F6]"
+                className="mt-2.5 inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[#D1D5DB] bg-white px-3 text-xs font-semibold text-[#374151] transition-colors hover:bg-[#F3F4F6] lg:mt-3 lg:min-h-[36px]"
               >
                 <Settings2 className="h-3.5 w-3.5" />
                 <span>{qrisImage ? 'Ubah Gambar QRIS' : 'Atur Gambar QRIS'}</span>
@@ -805,8 +805,16 @@ export function PosView({
         </div>
       </div>
 
-      {/* Sticky Checkout Button */}
-      <div className="space-y-2 border-t border-[#E5E7EB] bg-white p-4">
+      {/* Fixed Checkout Footer (always visible without scrolling) */}
+      <div className="shrink-0 space-y-2 border-t border-[#E5E7EB] bg-white p-3 lg:p-4">
+        <div className="flex items-center justify-between gap-2 px-0.5">
+          <span className="text-xs font-medium text-[#4B5563] tabular-nums">
+            Total ({totalItems} item)
+          </span>
+          <span className="font-mono text-base font-bold text-[#111827] tabular-nums">
+            {formatRupiah(totalAmount)}
+          </span>
+        </div>
         {useBackdate && previewEffectiveDate && (
           <div className="flex items-center justify-center gap-1.5 rounded-lg border border-[#FCD34D] bg-[#FFFBEB] px-3 py-1.5 text-[11px] font-semibold text-[#92400E]">
             <CalendarClock className="h-3.5 w-3.5 shrink-0 text-[#D97706]" />
@@ -1010,7 +1018,7 @@ export function PosView({
       </section>
 
       {/* Right: Desktop Sticky Order Panel */}
-      <aside className="no-print hidden border-l border-[#E5E7EB] bg-white lg:sticky lg:top-[61px] lg:block lg:h-[calc(100vh-61px)]">
+      <aside className="no-print hidden border-l border-[#E5E7EB] bg-white lg:sticky lg:top-[61px] lg:flex lg:h-[calc(100vh-61px)] lg:flex-col">
         {orderPanelContent}
       </aside>
 
@@ -1036,23 +1044,20 @@ export function PosView({
         </div>
       )}
 
-      {/* Mobile Slide-Up Bottom Sheet */}
+      {/* Mobile Centered Pop-Up Checkout Modal */}
       {mobileCartOpen && (
         <div
-          className="animate-sekop-backdrop no-print fixed inset-0 z-50 flex flex-col justify-end bg-black/50 lg:hidden"
+          className="animate-sekop-backdrop no-print fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-xs lg:hidden"
           onClick={() => setMobileCartOpen(false)}
           role="dialog"
           aria-modal="true"
-          aria-label="Keranjang dan Pembayaran"
+          aria-label="Pesanan Saat Ini dan Pembayaran"
         >
           <div
-            className="animate-sekop-modal flex max-h-[90vh] flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl"
+            className="animate-sekop-modal flex max-h-[85dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex justify-center pt-2.5 pb-1">
-              <div className="h-1.5 w-10 rounded-full bg-[#D1D5DB]" aria-hidden="true" />
-            </div>
-            <div className="flex-1 overflow-hidden">{orderPanelContent}</div>
+            {orderPanelContent}
           </div>
         </div>
       )}
