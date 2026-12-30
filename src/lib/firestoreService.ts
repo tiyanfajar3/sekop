@@ -34,6 +34,10 @@ import {
   AttendanceSubmission,
   AuditAction,
   AuditLogEntry,
+  BankInfo,
+  CashierWallet,
+  CashierWalletMutation,
+  CashierWalletMutationType,
   CategoryItem,
   EmployeeAttendance,
   EmployeeItem,
@@ -58,6 +62,9 @@ import {
   WalletItem,
   WalletNote,
   WalletTransaction,
+  WalletWithdrawRequest,
+  WithdrawMethod,
+  WithdrawRequestStatus,
 } from '../types';
 import {
   buildSeedCategories,
@@ -79,6 +86,9 @@ export const COLLECTIONS = {
   WALLETS: 'wallets',
   WALLET_MUTATIONS: 'walletMutations',
   WALLET_NOTES: 'walletNotes',
+  CASHIER_WALLETS: 'cashierWallets',
+  CASHIER_WALLET_MUTATIONS: 'cashierWalletMutations',
+  WALLET_WITHDRAW_REQUESTS: 'walletWithdrawRequests',
   OWNER_NOTES: 'ownerNotes',
   STOCK_ITEMS: 'stockItems',
   STOCK_OPNAME_LOGS: 'stockOpnameLogs',
@@ -149,6 +159,7 @@ export async function fetchUserProfile(uid: string): Promise<UserProfileResult> 
           typeof data.lastSeenAnnouncementAt === 'string'
             ? data.lastSeenAnnouncementAt
             : null,
+        bankInfo: normalizeBankInfo(data.bankInfo),
       },
     };
   } catch (error) {
@@ -199,6 +210,7 @@ export function subscribeUserProfile(
               typeof data.lastSeenAnnouncementAt === 'string'
                 ? data.lastSeenAnnouncementAt
                 : null,
+            bankInfo: normalizeBankInfo(data.bankInfo),
           },
         },
         fromCache
@@ -1485,6 +1497,7 @@ export function subscribeCashierUsers({
               typeof data.resetRequestedBy === 'string' ? data.resetRequestedBy : null,
             resetCompletedAt:
               typeof data.resetCompletedAt === 'string' ? data.resetCompletedAt : null,
+            bankInfo: normalizeBankInfo(data.bankInfo),
           };
         })
         .sort((a, b) => a.name.localeCompare(b.name, 'id'));
@@ -4123,6 +4136,953 @@ export async function updateLastSeenAnnouncementAtDoc(
     console.warn('Sync lastSeenAnnouncementAt skipped (fallback localStorage active):', error);
   }
 }
+
+// ---------- Cashier Personal Wallets (cashierWallets & cashierWalletMutations) ----------
+
+function normalizeCashierWallet(
+  docId: string,
+  raw: Partial<CashierWallet>
+): CashierWallet {
+  const safeNum = (v: unknown) =>
+    typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.round(v)) : 0;
+  return {
+    cashierUid: typeof raw.cashierUid === 'string' && raw.cashierUid.trim() ? raw.cashierUid.trim() : docId,
+    cashierName:
+      typeof raw.cashierName === 'string' && raw.cashierName.trim()
+        ? raw.cashierName.trim()
+        : 'Kasir',
+    balance: safeNum(raw.balance),
+    totalEarned: safeNum(raw.totalEarned),
+    totalWithdrawn: safeNum(raw.totalWithdrawn),
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
+  };
+}
+
+function normalizeCashierWalletMutation(
+  docId: string,
+  raw: Partial<CashierWalletMutation>
+): CashierWalletMutation {
+  const type: CashierWalletMutationType = raw.type === 'out' ? 'out' : 'in';
+  const amount =
+    typeof raw.amount === 'number' && Number.isFinite(raw.amount)
+      ? Math.max(0, Math.round(raw.amount))
+      : 0;
+  return {
+    id: docId,
+    cashierUid: typeof raw.cashierUid === 'string' ? raw.cashierUid : '',
+    cashierName:
+      typeof raw.cashierName === 'string' && raw.cashierName.trim()
+        ? raw.cashierName.trim()
+        : 'Kasir',
+    type,
+    amount,
+    note: typeof raw.note === 'string' ? raw.note : '',
+    createdBy:
+      typeof raw.createdBy === 'string' && raw.createdBy.trim()
+        ? raw.createdBy.trim()
+        : 'Owner',
+    createdByUid: typeof raw.createdByUid === 'string' ? raw.createdByUid : undefined,
+    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : '',
+  };
+}
+
+function throwCashierWalletPermissionError(
+  error: unknown,
+  op: OperationType,
+  path: string
+): never {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code)
+      : '';
+  const msg = error instanceof Error ? error.message : String(error);
+  if (code === 'permission-denied' || msg.includes('Missing or insufficient permissions')) {
+    throw new Error(
+      'Izin koleksi dompet kasir (cashierWallets / cashierWalletMutations) belum aktif di project sekop-f4079. Klik "Salin Firestore Rules" di Pengaturan Owner, lalu tempel & Publish di Firebase Console.'
+    );
+  }
+  logAndExtract(error, op, path);
+  throw error;
+}
+
+export function subscribeMyCashierWallet(
+  cashierUid: string,
+  onData: (wallet: CashierWallet | null, fromCache: boolean) => void,
+  onError: (error: unknown, message: string) => void
+): Unsubscribe {
+  const path = `${COLLECTIONS.CASHIER_WALLETS}/${cashierUid}`;
+  return onSnapshot(
+    doc(db, COLLECTIONS.CASHIER_WALLETS, cashierUid),
+    { includeMetadataChanges: true },
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null, snap.metadata.fromCache);
+        return;
+      }
+      onData(
+        normalizeCashierWallet(snap.id, snap.data() as Partial<CashierWallet>),
+        snap.metadata.fromCache
+      );
+    },
+    (error) => {
+      const msg = logAndExtract(error, OperationType.GET, path);
+      onError(error, msg);
+    }
+  );
+}
+
+export function subscribeMyCashierWalletMutations(
+  cashierUid: string,
+  { onData, onError }: SnapshotCallbacks<CashierWalletMutation>
+): Unsubscribe {
+  const path = COLLECTIONS.CASHIER_WALLET_MUTATIONS;
+  const q = query(
+    collection(db, path),
+    where('cashierUid', '==', cashierUid),
+    limit(200)
+  );
+  return onSnapshot(
+    q,
+    { includeMetadataChanges: true },
+    (snap) => {
+      const list = snap.docs
+        .map((d) =>
+          normalizeCashierWalletMutation(d.id, d.data() as Partial<CashierWalletMutation>)
+        )
+        .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      onData(list, snap.metadata.fromCache);
+    },
+    (error) => {
+      const msg = logAndExtract(error, OperationType.LIST, path);
+      onError(error, msg);
+    }
+  );
+}
+
+export function subscribeAllCashierWallets({
+  onData,
+  onError,
+}: SnapshotCallbacks<CashierWallet>): Unsubscribe {
+  const path = COLLECTIONS.CASHIER_WALLETS;
+  const q = query(collection(db, path), limit(200));
+  return onSnapshot(
+    q,
+    { includeMetadataChanges: true },
+    (snap) => {
+      const list = snap.docs
+        .map((d) => normalizeCashierWallet(d.id, d.data() as Partial<CashierWallet>))
+        .sort((a, b) => a.cashierName.localeCompare(b.cashierName, 'id'));
+      onData(list, snap.metadata.fromCache);
+    },
+    (error) => {
+      const msg = logAndExtract(error, OperationType.LIST, path);
+      onError(error, msg);
+    }
+  );
+}
+
+export function subscribeAllCashierWalletMutations({
+  onData,
+  onError,
+}: SnapshotCallbacks<CashierWalletMutation>): Unsubscribe {
+  const path = COLLECTIONS.CASHIER_WALLET_MUTATIONS;
+  const q = query(
+    collection(db, path),
+    orderBy('createdAt', 'desc'),
+    limit(500)
+  );
+  return onSnapshot(
+    q,
+    { includeMetadataChanges: true },
+    (snap) => {
+      const list = snap.docs.map((d) =>
+        normalizeCashierWalletMutation(d.id, d.data() as Partial<CashierWalletMutation>)
+      );
+      onData(list, snap.metadata.fromCache);
+    },
+    (error) => {
+      const msg = logAndExtract(error, OperationType.LIST, path);
+      onError(error, msg);
+    }
+  );
+}
+
+export interface CashierWalletMutationPayload {
+  cashierUid: string;
+  cashierName: string;
+  type: CashierWalletMutationType;
+  amount: number;
+  note: string;
+}
+
+export interface CashierWalletMutationResult {
+  wallet: CashierWallet;
+  mutation: CashierWalletMutation;
+}
+
+/**
+ * Atomically updates cashierWallets/{cashierUid}, appends cashierWalletMutations/{mutationId},
+ * and logs an Owner entry in auditLogs inside a single Firestore transaction.
+ */
+export async function recordCashierWalletMutationAtomic(
+  payload: CashierWalletMutationPayload,
+  actor: UserProfile | null | undefined
+): Promise<CashierWalletMutationResult> {
+  const owner = assertActiveOwner(actor, 'mengelola dompet kasir');
+  const cashierUid = payload.cashierUid.trim();
+  const cashierName = (payload.cashierName || 'Kasir').trim().slice(0, 120);
+  const type: CashierWalletMutationType = payload.type === 'out' ? 'out' : 'in';
+  const cleanAmount = Math.round(Number(payload.amount));
+  const cleanNote = payload.note.trim().slice(0, 400);
+
+  if (!cashierUid) {
+    throw new Error('Akun kasir tidak valid.');
+  }
+  if (!Number.isFinite(cleanAmount) || cleanAmount <= 0) {
+    throw new Error('Nominal harus lebih dari Rp 0.');
+  }
+
+  const nowIso = new Date().toISOString();
+  const stamp = Date.now();
+  const rand = Math.random().toString(36).slice(2, 8);
+  const mutationId = `cwm_${stamp}_${rand}`;
+  const auditId = `log_${stamp}_${rand}`;
+  const ownerName = (owner.name || owner.email || 'Owner').trim().slice(0, 120);
+  const walletPath = `${COLLECTIONS.CASHIER_WALLETS}/${cashierUid}`;
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const walletRef = doc(db, COLLECTIONS.CASHIER_WALLETS, cashierUid);
+      const walletSnap = await tx.get(walletRef);
+      const existing = walletSnap.exists()
+        ? normalizeCashierWallet(walletSnap.id, walletSnap.data() as Partial<CashierWallet>)
+        : {
+            cashierUid,
+            cashierName,
+            balance: 0,
+            totalEarned: 0,
+            totalWithdrawn: 0,
+            updatedAt: nowIso,
+          };
+
+      if (type === 'out' && cleanAmount > existing.balance) {
+        throw new Error(
+          `Saldo tidak mencukupi. Saldo tersedia ${cashierName}: Rp ${existing.balance.toLocaleString('id-ID')}.`
+        );
+      }
+
+      const nextWallet: CashierWallet = {
+        cashierUid,
+        cashierName,
+        balance:
+          type === 'in'
+            ? existing.balance + cleanAmount
+            : existing.balance - cleanAmount,
+        totalEarned:
+          type === 'in'
+            ? existing.totalEarned + cleanAmount
+            : existing.totalEarned,
+        totalWithdrawn:
+          type === 'out'
+            ? existing.totalWithdrawn + cleanAmount
+            : existing.totalWithdrawn,
+        updatedAt: nowIso,
+      };
+
+      const mutation: CashierWalletMutation = {
+        id: mutationId,
+        cashierUid,
+        cashierName,
+        type,
+        amount: cleanAmount,
+        note:
+          cleanNote ||
+          (type === 'in'
+            ? 'Bayaran harian / isi saldo kasir'
+            : 'Pengambilan uang kasir'),
+        createdBy: ownerName,
+        createdByUid: owner.uid,
+        createdAt: nowIso,
+      };
+
+      const auditEntry: AuditLogEntry = {
+        id: auditId,
+        actorUid: owner.uid,
+        actorName: ownerName,
+        actorRole: 'owner',
+        action: type === 'in' ? 'cashier_wallet.in' : 'cashier_wallet.out',
+        targetType: COLLECTIONS.CASHIER_WALLETS,
+        targetId: cashierUid,
+        summary: `${
+          type === 'in' ? 'Isi dompet' : 'Catat ambil uang'
+        } ${cashierName} · Rp ${cleanAmount.toLocaleString('id-ID')} (saldo: Rp ${nextWallet.balance.toLocaleString('id-ID')})${
+          mutation.note ? ` · ${mutation.note}` : ''
+        }`.slice(0, 400),
+        createdAt: nowIso,
+      };
+
+      tx.set(walletRef, nextWallet);
+      tx.set(doc(db, COLLECTIONS.CASHIER_WALLET_MUTATIONS, mutationId), mutation);
+      tx.set(doc(db, COLLECTIONS.AUDIT_LOGS, auditId), auditEntry);
+
+      return { wallet: nextWallet, mutation };
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('Saldo tidak mencukupi.')) {
+      throw error;
+    }
+    throwCashierWalletPermissionError(error, OperationType.WRITE, walletPath);
+  }
+}
+
+// ---------- Bank Info & Wallet Withdraw Requests (walletWithdrawRequests) ----------
+
+function normalizeBankInfo(raw: unknown): BankInfo | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Partial<BankInfo>;
+  const bankName = typeof obj.bankName === 'string' ? obj.bankName.trim().slice(0, 60) : '';
+  const accountNumber =
+    typeof obj.accountNumber === 'string' ? obj.accountNumber.trim().slice(0, 60) : '';
+  const accountHolder =
+    typeof obj.accountHolder === 'string' ? obj.accountHolder.trim().slice(0, 100) : '';
+  if (!bankName && !accountNumber && !accountHolder) return null;
+  return { bankName, accountNumber, accountHolder };
+}
+
+export async function updateMyBankInfoDoc(
+  actor: UserProfile | null | undefined,
+  rawBankInfo: BankInfo
+): Promise<BankInfo | null> {
+  const staff = assertActiveStaff(actor, 'menyimpan rekening pencairan');
+  if (!auth.currentUser || auth.currentUser.uid !== staff.uid) {
+    throw new Error('Sesi akun tidak cocok. Silakan login ulang.');
+  }
+  const clean = normalizeBankInfo(rawBankInfo);
+  if (clean && (!clean.bankName || !clean.accountNumber)) {
+    throw new Error('Nama Bank / E-Wallet dan Nomor Rekening / No. HP wajib diisi.');
+  }
+  const nowIso = new Date().toISOString();
+  const path = `${COLLECTIONS.USERS}/${staff.uid}`;
+  try {
+    await updateDoc(doc(db, COLLECTIONS.USERS, staff.uid), {
+      bankInfo: clean,
+      updatedAt: nowIso,
+      updatedBy: staff.email || staff.name || staff.uid,
+    });
+    return clean;
+  } catch (error) {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : '';
+    const msg = error instanceof Error ? error.message : String(error);
+    if (code === 'permission-denied' || msg.includes('Missing or insufficient permissions')) {
+      throw new Error(
+        'Izin simpan rekening (bankInfo) belum aktif di project sekop-f4079. Minta Owner klik "Salin Rules" di Pengaturan → tempel & Publish di Firebase Console.'
+      );
+    }
+    logAndExtract(error, OperationType.UPDATE, path);
+    throw error;
+  }
+}
+
+function normalizeWithdrawRequest(
+  docId: string,
+  raw: Partial<WalletWithdrawRequest>
+): WalletWithdrawRequest {
+  const method: WithdrawMethod = raw.method === 'transfer' ? 'transfer' : 'cash';
+  const status: WithdrawRequestStatus =
+    raw.status === 'approved' || raw.status === 'rejected' ? raw.status : 'pending';
+  const amount =
+    typeof raw.amount === 'number' && Number.isFinite(raw.amount)
+      ? Math.max(0, Math.round(raw.amount))
+      : 0;
+  return {
+    id: docId,
+    cashierUid: typeof raw.cashierUid === 'string' ? raw.cashierUid : '',
+    cashierName:
+      typeof raw.cashierName === 'string' && raw.cashierName.trim()
+        ? raw.cashierName.trim()
+        : 'Kasir',
+    amount,
+    method,
+    bankInfo: normalizeBankInfo(raw.bankInfo),
+    note: typeof raw.note === 'string' ? raw.note : '',
+    status,
+    requestedAt: typeof raw.requestedAt === 'string' ? raw.requestedAt : '',
+    ownerNote: typeof raw.ownerNote === 'string' ? raw.ownerNote : '',
+    reviewedAt: typeof raw.reviewedAt === 'string' ? raw.reviewedAt : null,
+    reviewedBy: typeof raw.reviewedBy === 'string' ? raw.reviewedBy : null,
+    reviewedByUid: typeof raw.reviewedByUid === 'string' ? raw.reviewedByUid : null,
+  };
+}
+
+function throwWithdrawPermissionError(
+  error: unknown,
+  op: OperationType,
+  path: string
+): never {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code)
+      : '';
+  const msg = error instanceof Error ? error.message : String(error);
+  if (code === 'permission-denied' || msg.includes('Missing or insufficient permissions')) {
+    throw new Error(
+      'Izin koleksi pengajuan tarik saldo (walletWithdrawRequests) belum aktif di project sekop-f4079. Minta Owner klik "Salin Rules" di Pengaturan → tempel & Publish di Firebase Console.'
+    );
+  }
+  logAndExtract(error, op, path);
+  throw error;
+}
+
+export function subscribeMyWithdrawRequests(
+  cashierUid: string,
+  { onData, onError }: SnapshotCallbacks<WalletWithdrawRequest>
+): Unsubscribe {
+  const path = COLLECTIONS.WALLET_WITHDRAW_REQUESTS;
+  const q = query(
+    collection(db, path),
+    where('cashierUid', '==', cashierUid),
+    limit(100)
+  );
+  return onSnapshot(
+    q,
+    { includeMetadataChanges: true },
+    (snap) => {
+      const list = snap.docs
+        .map((d) =>
+          normalizeWithdrawRequest(d.id, d.data() as Partial<WalletWithdrawRequest>)
+        )
+        .sort((a, b) => (b.requestedAt || '').localeCompare(a.requestedAt || ''));
+      onData(list, snap.metadata.fromCache);
+    },
+    (error) => {
+      const msg = logAndExtract(error, OperationType.LIST, path);
+      onError(error, msg);
+    }
+  );
+}
+
+export function subscribeAllWithdrawRequests({
+  onData,
+  onError,
+}: SnapshotCallbacks<WalletWithdrawRequest>): Unsubscribe {
+  const path = COLLECTIONS.WALLET_WITHDRAW_REQUESTS;
+  const q = query(
+    collection(db, path),
+    orderBy('requestedAt', 'desc'),
+    limit(300)
+  );
+  return onSnapshot(
+    q,
+    { includeMetadataChanges: true },
+    (snap) => {
+      const list = snap.docs.map((d) =>
+        normalizeWithdrawRequest(d.id, d.data() as Partial<WalletWithdrawRequest>)
+      );
+      onData(list, snap.metadata.fromCache);
+    },
+    (error) => {
+      const msg = logAndExtract(error, OperationType.LIST, path);
+      onError(error, msg);
+    }
+  );
+}
+
+export interface CreateWithdrawRequestPayload {
+  amount: number;
+  method: WithdrawMethod;
+  note: string;
+}
+
+export async function createWithdrawRequestDoc(
+  payload: CreateWithdrawRequestPayload,
+  actor: UserProfile | null | undefined
+): Promise<WalletWithdrawRequest> {
+  const staff = assertActiveStaff(actor, 'mengajukan tarik saldo');
+  const cleanAmount = Math.round(Number(payload.amount));
+  const method: WithdrawMethod = payload.method === 'transfer' ? 'transfer' : 'cash';
+  const cleanNote = payload.note.trim().slice(0, 400);
+
+  if (!Number.isFinite(cleanAmount) || cleanAmount <= 0) {
+    throw new Error('Nominal pengajuan harus lebih dari Rp 0.');
+  }
+
+  let bankSnapshot: BankInfo | null = null;
+  if (method === 'transfer') {
+    const cleanBank = normalizeBankInfo(staff.bankInfo);
+    if (!cleanBank || !cleanBank.bankName || !cleanBank.accountNumber) {
+      throw new Error(
+        'Untuk pencairan via Transfer, silakan lengkapi Nama Bank & Nomor Rekening terlebih dahulu di menu Pengaturan.'
+      );
+    }
+    bankSnapshot = cleanBank;
+  }
+
+  // Verify live wallet balance before creating request
+  const walletSnap = await getDoc(doc(db, COLLECTIONS.CASHIER_WALLETS, staff.uid));
+  const currentBalance = walletSnap.exists()
+    ? normalizeCashierWallet(walletSnap.id, walletSnap.data() as Partial<CashierWallet>).balance
+    : 0;
+  if (cleanAmount > currentBalance) {
+    throw new Error(
+      `Nominal pengajuan melebihi saldo tersedia (Rp ${currentBalance.toLocaleString('id-ID')}).`
+    );
+  }
+
+  const nowIso = new Date().toISOString();
+  const id = `wwr_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const docData: WalletWithdrawRequest = {
+    id,
+    cashierUid: staff.uid,
+    cashierName: (staff.name || staff.email || 'Kasir').trim().slice(0, 120),
+    amount: cleanAmount,
+    method,
+    bankInfo: bankSnapshot,
+    note: cleanNote,
+    status: 'pending',
+    requestedAt: nowIso,
+    ownerNote: '',
+    reviewedAt: null,
+    reviewedBy: null,
+    reviewedByUid: null,
+  };
+
+  const path = `${COLLECTIONS.WALLET_WITHDRAW_REQUESTS}/${id}`;
+  try {
+    await setDoc(doc(db, COLLECTIONS.WALLET_WITHDRAW_REQUESTS, id), docData);
+    return docData;
+  } catch (error) {
+    throwWithdrawPermissionError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function approveWithdrawRequestAtomic(
+  req: WalletWithdrawRequest,
+  ownerNote: string,
+  actor: UserProfile | null | undefined
+): Promise<{
+  request: WalletWithdrawRequest;
+  wallet: CashierWallet;
+  mutation: CashierWalletMutation;
+}> {
+  const owner = assertActiveOwner(actor, 'menyetujui pencairan saldo kasir');
+  const cleanOwnerNote = ownerNote.trim().slice(0, 400);
+  const nowIso = new Date().toISOString();
+  const stamp = Date.now();
+  const rand = Math.random().toString(36).slice(2, 8);
+  const mutationId = `cwm_${stamp}_${rand}`;
+  const auditId = `log_${stamp}_${rand}`;
+  const ownerName = (owner.name || owner.email || 'Owner').trim().slice(0, 120);
+  const path = `${COLLECTIONS.WALLET_WITHDRAW_REQUESTS}/${req.id}`;
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const reqRef = doc(db, COLLECTIONS.WALLET_WITHDRAW_REQUESTS, req.id);
+      const walletRef = doc(db, COLLECTIONS.CASHIER_WALLETS, req.cashierUid);
+
+      const [reqSnap, walletSnap] = await Promise.all([tx.get(reqRef), tx.get(walletRef)]);
+      if (!reqSnap.exists()) {
+        throw new Error('Data pengajuan tarik saldo tidak ditemukan.');
+      }
+      const freshReq = normalizeWithdrawRequest(
+        reqSnap.id,
+        reqSnap.data() as Partial<WalletWithdrawRequest>
+      );
+      if (freshReq.status !== 'pending') {
+        throw new Error('Pengajuan ini sudah ditinjau sebelumnya.');
+      }
+
+      const existingWallet = walletSnap.exists()
+        ? normalizeCashierWallet(walletSnap.id, walletSnap.data() as Partial<CashierWallet>)
+        : {
+            cashierUid: freshReq.cashierUid,
+            cashierName: freshReq.cashierName,
+            balance: 0,
+            totalEarned: 0,
+            totalWithdrawn: 0,
+            updatedAt: nowIso,
+          };
+
+      if (freshReq.amount > existingWallet.balance) {
+        throw new Error(
+          `Saldo kasir ${freshReq.cashierName} tidak mencukupi (tersedia: Rp ${existingWallet.balance.toLocaleString('id-ID')}).`
+        );
+      }
+
+      const nextWallet: CashierWallet = {
+        cashierUid: freshReq.cashierUid,
+        cashierName: freshReq.cashierName,
+        balance: existingWallet.balance - freshReq.amount,
+        totalEarned: existingWallet.totalEarned,
+        totalWithdrawn: existingWallet.totalWithdrawn + freshReq.amount,
+        updatedAt: nowIso,
+      };
+
+      const methodSummary =
+        freshReq.method === 'transfer' && freshReq.bankInfo
+          ? `Transfer ${freshReq.bankInfo.bankName} ${freshReq.bankInfo.accountNumber}${
+              freshReq.bankInfo.accountHolder ? ` a.n. ${freshReq.bankInfo.accountHolder}` : ''
+            }`
+          : 'Tunai (Cash)';
+
+      const mutationNoteParts = [
+        `Pencairan ${methodSummary}`,
+        freshReq.note ? `Catatan kasir: ${freshReq.note}` : null,
+        cleanOwnerNote ? `Owner: ${cleanOwnerNote}` : null,
+      ].filter(Boolean);
+
+      const mutation: CashierWalletMutation = {
+        id: mutationId,
+        cashierUid: freshReq.cashierUid,
+        cashierName: freshReq.cashierName,
+        type: 'out',
+        amount: freshReq.amount,
+        note: mutationNoteParts.join(' · ').slice(0, 400),
+        createdBy: ownerName,
+        createdByUid: owner.uid,
+        createdAt: nowIso,
+      };
+
+      const updatedReq: WalletWithdrawRequest = {
+        ...freshReq,
+        status: 'approved',
+        ownerNote: cleanOwnerNote,
+        reviewedAt: nowIso,
+        reviewedBy: ownerName,
+        reviewedByUid: owner.uid,
+      };
+
+      const auditEntry: AuditLogEntry = {
+        id: auditId,
+        actorUid: owner.uid,
+        actorName: ownerName,
+        actorRole: 'owner',
+        action: 'wallet_withdraw.approve',
+        targetType: COLLECTIONS.WALLET_WITHDRAW_REQUESTS,
+        targetId: freshReq.id,
+        summary: `Setujui pencairan ${freshReq.cashierName} · Rp ${freshReq.amount.toLocaleString('id-ID')} (${methodSummary}) · Sisa saldo Rp ${nextWallet.balance.toLocaleString('id-ID')}${
+          cleanOwnerNote ? ` · ${cleanOwnerNote}` : ''
+        }`.slice(0, 400),
+        createdAt: nowIso,
+      };
+
+      tx.update(reqRef, {
+        status: 'approved',
+        ownerNote: cleanOwnerNote,
+        reviewedAt: nowIso,
+        reviewedBy: ownerName,
+        reviewedByUid: owner.uid,
+      });
+      tx.set(walletRef, nextWallet);
+      tx.set(doc(db, COLLECTIONS.CASHIER_WALLET_MUTATIONS, mutationId), mutation);
+      tx.set(doc(db, COLLECTIONS.AUDIT_LOGS, auditId), auditEntry);
+
+      return { request: updatedReq, wallet: nextWallet, mutation };
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('Saldo kasir') ||
+        error.message.includes('sudah ditinjau') ||
+        error.message.includes('tidak ditemukan'))
+    ) {
+      throw error;
+    }
+    throwWithdrawPermissionError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function rejectWithdrawRequestAtomic(
+  req: WalletWithdrawRequest,
+  ownerNote: string,
+  actor: UserProfile | null | undefined
+): Promise<WalletWithdrawRequest> {
+  const owner = assertActiveOwner(actor, 'menolak pengajuan tarik saldo');
+  const cleanOwnerNote = ownerNote.trim().slice(0, 400);
+  if (!cleanOwnerNote) {
+    throw new Error('Mohon tuliskan alasan penolakan pengajuan.');
+  }
+  const nowIso = new Date().toISOString();
+  const auditId = `log_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const ownerName = (owner.name || owner.email || 'Owner').trim().slice(0, 120);
+  const path = `${COLLECTIONS.WALLET_WITHDRAW_REQUESTS}/${req.id}`;
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const reqRef = doc(db, COLLECTIONS.WALLET_WITHDRAW_REQUESTS, req.id);
+      const reqSnap = await tx.get(reqRef);
+      if (!reqSnap.exists()) {
+        throw new Error('Data pengajuan tarik saldo tidak ditemukan.');
+      }
+      const freshReq = normalizeWithdrawRequest(
+        reqSnap.id,
+        reqSnap.data() as Partial<WalletWithdrawRequest>
+      );
+      if (freshReq.status !== 'pending') {
+        throw new Error('Pengajuan ini sudah ditinjau sebelumnya.');
+      }
+
+      const updatedReq: WalletWithdrawRequest = {
+        ...freshReq,
+        status: 'rejected',
+        ownerNote: cleanOwnerNote,
+        reviewedAt: nowIso,
+        reviewedBy: ownerName,
+        reviewedByUid: owner.uid,
+      };
+
+      const auditEntry: AuditLogEntry = {
+        id: auditId,
+        actorUid: owner.uid,
+        actorName: ownerName,
+        actorRole: 'owner',
+        action: 'wallet_withdraw.reject',
+        targetType: COLLECTIONS.WALLET_WITHDRAW_REQUESTS,
+        targetId: freshReq.id,
+        summary: `Tolak tarik saldo ${freshReq.cashierName} · Rp ${freshReq.amount.toLocaleString('id-ID')} · Alasan: ${cleanOwnerNote}`.slice(
+          0,
+          400
+        ),
+        createdAt: nowIso,
+      };
+
+      tx.update(reqRef, {
+        status: 'rejected',
+        ownerNote: cleanOwnerNote,
+        reviewedAt: nowIso,
+        reviewedBy: ownerName,
+        reviewedByUid: owner.uid,
+      });
+      tx.set(doc(db, COLLECTIONS.AUDIT_LOGS, auditId), auditEntry);
+
+      return updatedReq;
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('sudah ditinjau') ||
+        error.message.includes('tidak ditemukan') ||
+        error.message.includes('alasan penolakan'))
+    ) {
+      throw error;
+    }
+    throwWithdrawPermissionError(error, OperationType.WRITE, path);
+  }
+}
+
+export interface WalletToCashierTransferPayload {
+  fromWalletId: string;
+  cashierUid: string;
+  cashierName: string;
+  amount: number;
+  date: string; // YYYY-MM-DD
+  note: string;
+  proofUrl?: string | null;
+}
+
+export interface WalletToCashierTransferResult {
+  transferGroupId: string;
+  outMutation: WalletTransaction;
+  cashierWallet: CashierWallet;
+  cashierMutation: CashierWalletMutation;
+  fromWalletName: string;
+  cashierName: string;
+}
+
+/**
+ * Atomically transfers funds from a Business Wallet to a Cashier Wallet:
+ * 1) Verifies source business wallet exists.
+ * 2) Writes `transfer_out` mutation in `walletMutations` (reducing source wallet balance).
+ * 3) Increments `cashierWallets/{cashierUid}` (`balance` & `totalEarned`).
+ * 4) Writes `in` mutation in `cashierWalletMutations`.
+ * 5) Appends an `auditLogs` entry.
+ */
+export async function createWalletToCashierTransferAtomic(
+  payload: WalletToCashierTransferPayload,
+  actor: UserProfile | null | undefined
+): Promise<WalletToCashierTransferResult> {
+  const owner = assertActiveOwner(actor, 'melakukan transfer ke akun kasir');
+  const fromWalletId = payload.fromWalletId.trim();
+  const cashierUid = payload.cashierUid.trim();
+  const fallbackCashierName = payload.cashierName.trim().slice(0, 120) || 'Kasir';
+  const cleanAmount = Math.round(Number(payload.amount));
+
+  if (!fromWalletId) {
+    throw new Error('Pilih dompet bisnis asal.');
+  }
+  if (!cashierUid) {
+    throw new Error('Pilih akun kasir tujuan.');
+  }
+  if (!Number.isFinite(cleanAmount) || cleanAmount <= 0) {
+    throw new Error('Nominal transfer harus lebih dari Rp 0.');
+  }
+  if (!payload.date || !/^\d{4}-\d{2}-\d{2}$/.test(payload.date)) {
+    throw new Error('Tanggal transfer wajib valid (YYYY-MM-DD).');
+  }
+
+  const cleanProofUrl =
+    payload.proofUrl &&
+    typeof payload.proofUrl === 'string' &&
+    payload.proofUrl.startsWith('data:image/')
+      ? payload.proofUrl
+      : null;
+
+  const cleanNote = payload.note.trim().slice(0, 300);
+  const nowIso = new Date().toISOString();
+  const stamp = Date.now();
+  const rand = Math.random().toString(36).slice(2, 8);
+  const transferGroupId = `wtrfc_${stamp}_${rand}`;
+  const outId = `wtrx_${stamp}_out_${rand}`;
+  const cashierMutationId = `cwm_${stamp}_${rand}`;
+  const auditId = `log_${stamp}_${rand}`;
+  const ownerName = (owner.name || owner.email || 'Owner').trim().slice(0, 120);
+  const path = `${COLLECTIONS.WALLET_MUTATIONS}/${outId}`;
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const fromRef = doc(db, COLLECTIONS.WALLETS, fromWalletId);
+      const cashierUserRef = doc(db, COLLECTIONS.USERS, cashierUid);
+      const cashierWalletRef = doc(db, COLLECTIONS.CASHIER_WALLETS, cashierUid);
+
+      const [fromSnap, cashierUserSnap, cashierWalletSnap] = await Promise.all([
+        tx.get(fromRef),
+        tx.get(cashierUserRef),
+        tx.get(cashierWalletRef),
+      ]);
+
+      if (!fromSnap.exists()) {
+        throw new Error('Dompet bisnis asal tidak ditemukan di Firestore.');
+      }
+
+      const fromWalletName = String(fromSnap.data().name ?? 'Dompet Bisnis')
+        .trim()
+        .slice(0, 120);
+
+      const resolvedCashierName = cashierUserSnap.exists()
+        ? String(cashierUserSnap.data().name ?? fallbackCashierName)
+            .trim()
+            .slice(0, 120) || fallbackCashierName
+        : fallbackCashierName;
+
+      if (cashierUserSnap.exists()) {
+        const userData = cashierUserSnap.data();
+        if (userData.role !== 'kasir' || userData.isActive === false) {
+          throw new Error('Akun tujuan bukan kasir aktif.');
+        }
+      }
+
+      const existingWallet = cashierWalletSnap.exists()
+        ? normalizeCashierWallet(
+            cashierWalletSnap.id,
+            cashierWalletSnap.data() as Partial<CashierWallet>
+          )
+        : {
+            cashierUid,
+            cashierName: resolvedCashierName,
+            balance: 0,
+            totalEarned: 0,
+            totalWithdrawn: 0,
+            updatedAt: nowIso,
+          };
+
+      const nextCashierWallet: CashierWallet = {
+        cashierUid,
+        cashierName: resolvedCashierName,
+        balance: existingWallet.balance + cleanAmount,
+        totalEarned: existingWallet.totalEarned + cleanAmount,
+        totalWithdrawn: existingWallet.totalWithdrawn,
+        updatedAt: nowIso,
+      };
+
+      const outMutation: WalletTransaction = {
+        id: outId,
+        walletId: fromWalletId,
+        type: 'transfer_out',
+        amount: cleanAmount,
+        expenseCategory: 'Transfer ke Kasir',
+        incomeSource: '',
+        date: payload.date,
+        note: cleanNote || `Transfer ke Akun Kasir: ${resolvedCashierName}`,
+        ...(cleanProofUrl ? { proofUrl: cleanProofUrl } : {}),
+        transferGroupId,
+        counterpartWalletId: `cashier:${cashierUid}`,
+        counterpartWalletName: `Kasir ${resolvedCashierName}`,
+        createdAt: nowIso,
+        createdByUid: owner.uid,
+        createdByName: ownerName,
+      };
+
+      const cashierNote = (
+        cleanNote
+          ? `Transfer dari ${fromWalletName} · ${cleanNote}`
+          : `Transfer dari Dompet Bisnis: ${fromWalletName}`
+      ).slice(0, 400);
+
+      const cashierMutation: CashierWalletMutation = {
+        id: cashierMutationId,
+        cashierUid,
+        cashierName: resolvedCashierName,
+        type: 'in',
+        amount: cleanAmount,
+        note: cashierNote,
+        createdBy: ownerName,
+        createdByUid: owner.uid,
+        createdAt: nowIso,
+      };
+
+      const auditEntry: AuditLogEntry = {
+        id: auditId,
+        actorUid: owner.uid,
+        actorName: ownerName,
+        actorRole: 'owner',
+        action: 'wallet_transfer.create',
+        targetType: COLLECTIONS.WALLET_MUTATIONS,
+        targetId: transferGroupId,
+        summary: `Transfer dari ${fromWalletName} ke Akun Kasir ${resolvedCashierName} · Rp ${cleanAmount.toLocaleString('id-ID')}${
+          cleanNote ? ` (${cleanNote})` : ''
+        }`.slice(0, 400),
+        createdAt: nowIso,
+      };
+
+      tx.set(doc(db, COLLECTIONS.WALLET_MUTATIONS, outId), outMutation);
+      tx.set(cashierWalletRef, nextCashierWallet);
+      tx.set(doc(db, COLLECTIONS.CASHIER_WALLET_MUTATIONS, cashierMutationId), cashierMutation);
+      tx.set(doc(db, COLLECTIONS.AUDIT_LOGS, auditId), auditEntry);
+
+      return {
+        transferGroupId,
+        outMutation,
+        cashierWallet: nextCashierWallet,
+        cashierMutation,
+        fromWalletName,
+        cashierName: resolvedCashierName,
+      };
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('tidak ditemukan') ||
+        error.message.includes('bukan kasir aktif'))
+    ) {
+      throw error;
+    }
+    logAndExtract(error, OperationType.WRITE, path);
+    const code =
+      error && typeof error === 'object' && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : '';
+    if (code === 'permission-denied') {
+      throw new Error(
+        'Izin transfer ke dompet kasir ditolak oleh Firestore Rules. Pastikan aturan Firestore terbaru sudah di-Publish di Firebase Console (sekop-f4079).'
+      );
+    }
+    throw error;
+  }
+}
+
+
 
 
 

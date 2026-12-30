@@ -60,6 +60,7 @@ service cloud.firestore {
             'socialLinks',
             'mustChangePassword',
             'lastSeenAnnouncementAt',
+            'bankInfo',
             'updatedAt',
             'updatedBy'
           ])
@@ -95,6 +96,19 @@ service cloud.firestore {
             || (
               request.resource.data.lastSeenAnnouncementAt is string
               && request.resource.data.lastSeenAnnouncementAt.size() <= 40
+            )
+          )
+          && (
+            !('bankInfo' in request.resource.data)
+            || request.resource.data.bankInfo == null
+            || (
+              request.resource.data.bankInfo is map
+              && request.resource.data.bankInfo.bankName is string
+              && request.resource.data.bankInfo.bankName.size() <= 60
+              && request.resource.data.bankInfo.accountNumber is string
+              && request.resource.data.bankInfo.accountNumber.size() <= 60
+              && request.resource.data.bankInfo.accountHolder is string
+              && request.resource.data.bankInfo.accountHolder.size() <= 100
             )
           )
           && (
@@ -230,6 +244,100 @@ service cloud.firestore {
             && request.resource.data.proofUrl.size() <= 900000
           )
         );
+    }
+
+    // ---------- Dompet Pribadi Kasir (cashierWallets & cashierWalletMutations) ----------
+    // Kasir HANYA boleh membaca dompet & riwayat mutasi milik UID-nya sendiri (read-only).
+    // Hanya Owner yang boleh mengisi (bayaran harian/bonus) atau mencatat pengambilan uang kasir.
+    match /cashierWallets/{cashierUid} {
+      allow get: if isOwner()
+        || (isKasirOrOwner() && request.auth.uid == cashierUid);
+      allow list: if isOwner()
+        || (isKasirOrOwner() && resource.data.cashierUid == request.auth.uid);
+      allow create, update: if isOwner()
+        && request.resource.data.cashierUid == cashierUid
+        && request.resource.data.cashierName is string
+        && request.resource.data.cashierName.size() > 0
+        && request.resource.data.cashierName.size() <= 120
+        && request.resource.data.balance is number
+        && request.resource.data.balance >= 0
+        && request.resource.data.totalEarned is number
+        && request.resource.data.totalEarned >= 0
+        && request.resource.data.totalWithdrawn is number
+        && request.resource.data.totalWithdrawn >= 0
+        && request.resource.data.updatedAt is string;
+      allow delete: if isOwner();
+    }
+
+    match /cashierWalletMutations/{mutationId} {
+      allow read: if isOwner()
+        || (isKasirOrOwner() && resource.data.cashierUid == request.auth.uid);
+      allow create: if isOwner()
+        && request.resource.data.cashierUid is string
+        && request.resource.data.cashierUid.size() > 0
+        && request.resource.data.cashierUid.size() <= 160
+        && request.resource.data.cashierName is string
+        && request.resource.data.cashierName.size() > 0
+        && request.resource.data.cashierName.size() <= 120
+        && request.resource.data.type in ['in', 'out']
+        && request.resource.data.amount is number
+        && request.resource.data.amount > 0
+        && (
+          !('note' in request.resource.data)
+          || request.resource.data.note == null
+          || (request.resource.data.note is string && request.resource.data.note.size() <= 400)
+        )
+        && request.resource.data.createdBy is string
+        && request.resource.data.createdBy.size() <= 120
+        && request.resource.data.createdByUid == request.auth.uid
+        && request.resource.data.createdAt is string;
+      allow update, delete: if false;
+    }
+
+    // ---------- Pengajuan Tarik Saldo Dompet Kasir (walletWithdrawRequests/{requestId}) ----------
+    // Kasir boleh membuat pengajuan berstatus 'pending' untuk UID-nya sendiri & membaca miliknya sendiri.
+    // Hanya Owner yang boleh melihat seluruh pengajuan, menyetujui/mencairkan, atau menolak.
+    match /walletWithdrawRequests/{requestId} {
+      allow read: if isOwner()
+        || (isKasirOrOwner() && resource.data.cashierUid == request.auth.uid);
+      allow create: if isKasirOrOwner()
+        && request.resource.data.cashierUid == request.auth.uid
+        && request.resource.data.cashierName is string
+        && request.resource.data.cashierName.size() > 0
+        && request.resource.data.cashierName.size() <= 120
+        && request.resource.data.amount is number
+        && request.resource.data.amount > 0
+        && request.resource.data.method in ['cash', 'transfer']
+        && request.resource.data.status == 'pending'
+        && (
+          request.resource.data.method == 'cash'
+          || (
+            request.resource.data.bankInfo is map
+            && request.resource.data.bankInfo.bankName is string
+            && request.resource.data.bankInfo.bankName.size() > 0
+            && request.resource.data.bankInfo.bankName.size() <= 60
+            && request.resource.data.bankInfo.accountNumber is string
+            && request.resource.data.bankInfo.accountNumber.size() > 0
+            && request.resource.data.bankInfo.accountNumber.size() <= 60
+            && request.resource.data.bankInfo.accountHolder is string
+            && request.resource.data.bankInfo.accountHolder.size() <= 100
+          )
+        )
+        && (
+          !('note' in request.resource.data)
+          || request.resource.data.note == null
+          || (request.resource.data.note is string && request.resource.data.note.size() <= 400)
+        )
+        && request.resource.data.requestedAt is string
+        && (!('reviewedAt' in request.resource.data) || request.resource.data.reviewedAt == null)
+        && (!('reviewedBy' in request.resource.data) || request.resource.data.reviewedBy == null);
+      allow update: if isOwner()
+        && resource.data.status == 'pending'
+        && request.resource.data.status in ['approved', 'rejected']
+        && (!('ownerNote' in request.resource.data)
+          || request.resource.data.ownerNote == null
+          || (request.resource.data.ownerNote is string && request.resource.data.ownerNote.size() <= 400));
+      allow delete: if isOwner();
     }
 
     // ---------- Catatan Khusus Owner di Dompet (Khusus Owner) ----------

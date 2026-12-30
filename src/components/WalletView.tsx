@@ -24,11 +24,17 @@ import {
   Search,
 } from 'lucide-react';
 import {
+  AttendanceSubmission,
+  CashierWallet,
+  CashierWalletMutation,
+  EmployeeAttendance,
+  EmployeeItem,
   UserProfile,
   WalletIconKey,
   WalletItem,
   WalletNote,
   WalletTransaction,
+  WalletWithdrawRequest,
 } from '../types';
 import { WALLET_COLOR_PRESETS, WALLET_ICON_OPTIONS } from '../data/seed';
 import {
@@ -48,10 +54,17 @@ import {
   isSafeImageDataUrl,
 } from '../utils/image';
 import { TablePagination } from './TablePagination';
-import { WalletNotePayload, WalletTransferPayload } from '../lib/firestoreService';
+import {
+  CashierWalletMutationPayload,
+  WalletNotePayload,
+  WalletToCashierTransferPayload,
+  WalletTransferPayload,
+} from '../lib/firestoreService';
 import { WalletNotesSection } from './WalletNotesSection';
+import { OwnerCashierWalletsPanel } from './OwnerCashierWalletsPanel';
 
 type MutationFormMode = 'income' | 'expense' | 'transfer';
+type WalletSectionTab = 'business' | 'cashier';
 
 interface WalletViewProps {
   wallets: WalletItem[];
@@ -66,10 +79,21 @@ interface WalletViewProps {
   onUpdateWalletTransaction: (trx: WalletTransaction) => void;
   onDeleteWalletTransaction: (trxId: string) => void;
   onTransferBetweenWallets: (payload: WalletTransferPayload) => Promise<void>;
+  onTransferToCashierWallet: (payload: WalletToCashierTransferPayload) => Promise<void>;
   onAddExpenseCategory: (category: string) => void;
   onCreateWalletNote: (payload: WalletNotePayload) => Promise<void>;
   onUpdateWalletNote: (existing: WalletNote, payload: WalletNotePayload) => Promise<void>;
   onDeleteWalletNote: (noteId: string) => Promise<void>;
+  cashierUsers: UserProfile[];
+  cashierWallets: CashierWallet[];
+  cashierWalletMutations: CashierWalletMutation[];
+  withdrawRequests: WalletWithdrawRequest[];
+  employees: EmployeeItem[];
+  employeeAttendance: EmployeeAttendance[];
+  attendanceSubmissions: AttendanceSubmission[];
+  onRecordCashierWalletMutation: (payload: CashierWalletMutationPayload) => Promise<void>;
+  onApproveWithdrawRequest: (req: WalletWithdrawRequest, ownerNote: string) => Promise<void>;
+  onRejectWithdrawRequest: (req: WalletWithdrawRequest, ownerNote: string) => Promise<void>;
 }
 
 function getTodayDateInput(): string {
@@ -119,11 +143,23 @@ export function WalletView({
   onUpdateWalletTransaction,
   onDeleteWalletTransaction,
   onTransferBetweenWallets,
+  onTransferToCashierWallet,
   onAddExpenseCategory,
   onCreateWalletNote,
   onUpdateWalletNote,
   onDeleteWalletNote,
+  cashierUsers,
+  cashierWallets,
+  cashierWalletMutations,
+  withdrawRequests,
+  employees,
+  employeeAttendance,
+  attendanceSubmissions,
+  onRecordCashierWalletMutation,
+  onApproveWithdrawRequest,
+  onRejectWithdrawRequest,
 }: WalletViewProps) {
+  const [activeSection, setActiveSection] = useState<WalletSectionTab>('business');
   // Active wallet filter ('all' or specific walletId)
   const [selectedWalletFilter, setSelectedWalletFilter] = useState<string>('all');
   // Search & pagination state for mutation table
@@ -154,6 +190,10 @@ export function WalletView({
   const [transferToWalletId, setTransferToWalletId] = useState<string>(
     () => wallets[1]?.id ?? ''
   );
+  const [transferTargetType, setTransferTargetType] = useState<'business' | 'cashier'>(
+    'business'
+  );
+  const [transferCashierUid, setTransferCashierUid] = useState<string>('');
   const [transferSubmitting, setTransferSubmitting] = useState<boolean>(false);
   const [trxType, setTrxType] = useState<'income' | 'expense'>('expense');
   const [trxAmountRaw, setTrxAmountRaw] = useState<string>('');
@@ -261,6 +301,32 @@ export function WalletView({
       setTrxExpenseCategory(expenseCategories[0]);
     }
   }, [expenseCategories, trxExpenseCategory]);
+
+  const activeCashierUsers = useMemo(
+    () =>
+      cashierUsers
+        .filter((u) => u.isActive && u.role === 'kasir')
+        .sort((a, b) => a.name.localeCompare(b.name, 'id')),
+    [cashierUsers]
+  );
+
+  const cashierWalletBalanceMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const w of cashierWallets) {
+      map.set(w.cashierUid, w.balance);
+    }
+    return map;
+  }, [cashierWallets]);
+
+  useEffect(() => {
+    if (activeCashierUsers.length === 0) {
+      if (transferCashierUid !== '') setTransferCashierUid('');
+      return;
+    }
+    if (!activeCashierUsers.some((u) => u.uid === transferCashierUid)) {
+      setTransferCashierUid(activeCashierUsers[0].uid);
+    }
+  }, [activeCashierUsers, transferCashierUid]);
 
   // Pre-compute running balance per transaction per wallet (oldest -> newest)
   const { walletStatsList, walletStatsMap, runningBalanceMap, totalsAll } = useMemo(() => {
@@ -635,6 +701,54 @@ export function WalletView({
     }
 
     if (formMode === 'transfer') {
+      if (transferTargetType === 'cashier') {
+        if (wallets.length === 0 || !transferFromWalletId) {
+          setTrxError('Pilih dompet bisnis asal terlebih dahulu.');
+          return;
+        }
+        const targetCashier = activeCashierUsers.find((u) => u.uid === transferCashierUid);
+        if (!targetCashier) {
+          setTrxError('Pilih akun kasir aktif tujuan.');
+          return;
+        }
+        const fromStat = walletStatsMap.get(transferFromWalletId);
+        const fromBalance = fromStat?.endingBalance ?? 0;
+        const fromName = fromStat?.wallet.name ?? 'Dompet Asal';
+        if (amount > fromBalance) {
+          setTrxError(
+            `Saldo dompet asal tidak mencukupi. Sisa saldo ${fromName}: ${formatRupiah(fromBalance)}.`
+          );
+          return;
+        }
+
+        setTransferSubmitting(true);
+        setTrxError(null);
+        try {
+          await onTransferToCashierWallet({
+            fromWalletId: transferFromWalletId,
+            cashierUid: targetCashier.uid,
+            cashierName: targetCashier.name,
+            amount,
+            date: trxDate,
+            note: trxNote.trim(),
+            proofUrl: trxProofUrl,
+          });
+          setTrxAmountRaw('');
+          setTrxNote('');
+          handleClearProof();
+          setCalcResetSignal((n) => n + 1);
+        } catch (err) {
+          setTrxError(
+            err instanceof Error
+              ? err.message
+              : 'Gagal memproses transfer ke akun kasir.'
+          );
+        } finally {
+          setTransferSubmitting(false);
+        }
+        return;
+      }
+
       if (wallets.length < 2) {
         setTrxError('Minimal dibutuhkan 2 dompet untuk melakukan transfer antar dompet.');
         return;
@@ -824,22 +938,92 @@ export function WalletView({
             Dompet
           </h1>
           <p className="mt-1 text-sm text-[#4B5563]">
-            Kelola saldo kas, rekening, pemasukan, dan pengeluaran operasional Sekop Purwakarta.
+            {activeSection === 'business'
+              ? 'Kelola saldo kas, rekening, pemasukan, dan pengeluaran operasional Sekop Purwakarta.'
+              : 'Kelola saldo bayaran harian, bonus, dan pencairan uang untuk setiap akun kasir.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            onClick={openAddWalletModal}
-            className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#0F766E] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#115E59] active:scale-[0.98]"
-          >
-            <Plus className="h-4 w-4" />
-            <span>Tambah Dompet</span>
-          </button>
+          {activeSection === 'business' && (
+            <button
+              type="button"
+              onClick={openAddWalletModal}
+              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#0F766E] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#115E59] active:scale-[0.98]"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Tambah Dompet</span>
+            </button>
+          )}
         </div>
       </div>
 
+      {/* Section Tab Switcher: Dompet Bisnis vs Dompet Kasir */}
+      <div
+        className="mt-5 inline-flex w-full rounded-xl border border-[#E5E7EB] bg-white p-1 sm:w-auto"
+        role="tablist"
+        aria-label="Pilih jenis dompet"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeSection === 'business'}
+          onClick={() => setActiveSection('business')}
+          className={`flex-1 whitespace-nowrap rounded-lg px-4 py-2 text-xs font-semibold transition-all duration-150 sm:flex-initial sm:text-sm ${
+            activeSection === 'business'
+              ? 'bg-[#0F766E] text-white shadow-xs'
+              : 'text-[#4B5563] hover:text-[#111827]'
+          }`}
+        >
+          Dompet Bisnis
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeSection === 'cashier'}
+          onClick={() => setActiveSection('cashier')}
+          className={`inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-4 py-2 text-xs font-semibold transition-all duration-150 sm:flex-initial sm:text-sm ${
+            activeSection === 'cashier'
+              ? 'bg-[#0F766E] text-white shadow-xs'
+              : 'text-[#4B5563] hover:text-[#111827]'
+          }`}
+        >
+          <span>Dompet Kasir ({cashierUsers.length})</span>
+          {(() => {
+            const pendingCount = withdrawRequests.filter((r) => r.status === 'pending').length;
+            if (pendingCount === 0) return null;
+            return (
+              <span
+                className={`animate-sekop-pulse inline-flex min-w-[20px] items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                  activeSection === 'cashier'
+                    ? 'bg-[#FCD34D] text-[#78350F]'
+                    : 'bg-[#FFFBEB] text-[#B45309] ring-1 ring-[#FCD34D]'
+                }`}
+              >
+                {pendingCount}
+              </span>
+            );
+          })()}
+        </button>
+      </div>
+
+      {activeSection === 'cashier' ? (
+        <div className="animate-sekop-page mt-6">
+          <OwnerCashierWalletsPanel
+            cashierUsers={cashierUsers}
+            cashierWallets={cashierWallets}
+            cashierWalletMutations={cashierWalletMutations}
+            withdrawRequests={withdrawRequests}
+            employees={employees}
+            employeeAttendance={employeeAttendance}
+            attendanceSubmissions={attendanceSubmissions}
+            onRecordMutation={onRecordCashierWalletMutation}
+            onApproveWithdrawRequest={onApproveWithdrawRequest}
+            onRejectWithdrawRequest={onRejectWithdrawRequest}
+          />
+        </div>
+      ) : (
+      <>
       {/* Summary & Wallet Cards */}
       <section className="mt-6" aria-label="Ringkasan saldo dompet">
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
@@ -1084,139 +1268,312 @@ export function WalletView({
 
             {formMode === 'transfer' ? (
               <>
-                {wallets.length < 2 && (
-                  <div className="flex items-start gap-2 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-3.5 py-3 text-xs font-medium text-[#92400E]">
-                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#B45309]" />
-                    <span>
-                      Minimal butuh <strong>2 dompet</strong> untuk melakukan transfer antar dompet. Tambahkan dompet lain terlebih dahulu.
-                    </span>
-                  </div>
-                )}
-
-                <div className="grid gap-3 sm:grid-cols-[1fr_auto_1fr] sm:items-end">
-                  <div>
-                    <label
-                      htmlFor="transfer-from-wallet"
-                      className="mb-1.5 block text-xs font-semibold text-[#374151]"
+                {/* Tipe Tujuan Transfer: Dompet Bisnis vs Akun Kasir */}
+                <div>
+                  <span className="mb-1.5 block text-xs font-semibold text-[#374151]">
+                    Tipe Tujuan Transfer
+                  </span>
+                  <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF]/60 p-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTransferTargetType('business');
+                        if (trxError) setTrxError(null);
+                      }}
+                      className={`min-h-[38px] rounded-lg px-3 text-xs font-semibold transition-all duration-150 ${
+                        transferTargetType === 'business'
+                          ? 'bg-[#1D4ED8] text-white shadow-xs'
+                          : 'text-[#1E3A8A] hover:bg-white/70'
+                      }`}
                     >
-                      Dompet Asal
-                    </label>
-                    <select
-                      id="transfer-from-wallet"
-                      value={transferFromWalletId}
-                      onChange={(e) => handleTransferFromChange(e.target.value)}
-                      disabled={wallets.length < 2 || transferSubmitting}
-                      className="min-h-[44px] w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 text-sm font-medium text-[#111827] focus:border-[#1D4ED8] focus:ring-2 focus:ring-[#1D4ED8]/15 focus:outline-none disabled:bg-[#F3F4F6]"
+                      Dompet Bisnis
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTransferTargetType('cashier');
+                        if (trxError) setTrxError(null);
+                      }}
+                      className={`min-h-[38px] rounded-lg px-3 text-xs font-semibold transition-all duration-150 ${
+                        transferTargetType === 'cashier'
+                          ? 'bg-[#0F766E] text-white shadow-xs'
+                          : 'text-[#1E3A8A] hover:bg-white/70'
+                      }`}
                     >
-                      {wallets.length === 0 ? (
-                        <option value="">Belum ada dompet</option>
-                      ) : (
-                        wallets.map((w) => {
-                          const bal = walletStatsMap.get(w.id)?.endingBalance ?? w.initialBalance;
-                          return (
-                            <option
-                              key={w.id}
-                              value={w.id}
-                              disabled={w.id === transferToWalletId}
-                            >
-                              {w.name} ({formatRupiah(bal)})
-                              {w.id === transferToWalletId ? ' — dipilih di tujuan' : ''}
-                            </option>
-                          );
-                        })
-                      )}
-                    </select>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={handleSwapTransferWallets}
-                    disabled={wallets.length < 2 || transferSubmitting}
-                    className="inline-flex h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] px-3 text-xs font-semibold text-[#1D4ED8] transition-colors hover:bg-[#DBEAFE] disabled:opacity-50 sm:w-[44px] sm:px-0"
-                    title="Tukar dompet asal dan tujuan"
-                    aria-label="Tukar dompet asal dan tujuan"
-                  >
-                    <ArrowLeftRight className="h-4 w-4" />
-                    <span className="sm:hidden">Tukar Dompet</span>
-                  </button>
-
-                  <div>
-                    <label
-                      htmlFor="transfer-to-wallet"
-                      className="mb-1.5 block text-xs font-semibold text-[#374151]"
-                    >
-                      Dompet Tujuan
-                    </label>
-                    <select
-                      id="transfer-to-wallet"
-                      value={transferToWalletId}
-                      onChange={(e) => handleTransferToChange(e.target.value)}
-                      disabled={wallets.length < 2 || transferSubmitting}
-                      className="min-h-[44px] w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 text-sm font-medium text-[#111827] focus:border-[#1D4ED8] focus:ring-2 focus:ring-[#1D4ED8]/15 focus:outline-none disabled:bg-[#F3F4F6]"
-                    >
-                      {wallets.length < 2 ? (
-                        <option value="">Butuh dompet kedua</option>
-                      ) : (
-                        wallets.map((w) => {
-                          const bal = walletStatsMap.get(w.id)?.endingBalance ?? w.initialBalance;
-                          return (
-                            <option
-                              key={w.id}
-                              value={w.id}
-                              disabled={w.id === transferFromWalletId}
-                            >
-                              {w.name} ({formatRupiah(bal)})
-                              {w.id === transferFromWalletId ? ' — sama dengan asal' : ''}
-                            </option>
-                          );
-                        })
-                      )}
-                    </select>
+                      Akun Kasir ({activeCashierUsers.length})
+                    </button>
                   </div>
                 </div>
 
-                {/* Live transfer balance preview */}
-                {transferFromStat && transferToStat && (
-                  <div className="grid gap-2.5 rounded-xl border border-[#DBEAFE] bg-[#EFF6FF]/60 p-3.5 text-xs sm:grid-cols-2">
-                    <div>
-                      <span className="font-semibold text-[#1E3A8A]">
-                        Asal: {transferFromStat.wallet.name}
-                      </span>
-                      <p className="mt-0.5 font-mono text-[12px] font-bold text-[#111827] tabular-nums">
-                        {formatRupiah(transferFromBalance)}
-                        {parsedTrxAmount > 0 && (
-                          <>
-                            {' → '}
-                            <span
-                              className={
-                                transferFromBalance - parsedTrxAmount < 0
-                                  ? 'text-[#B91C1C]'
-                                  : 'text-[#1D4ED8]'
-                              }
-                            >
-                              {formatRupiah(transferFromBalance - parsedTrxAmount)}
-                            </span>
-                          </>
-                        )}
-                      </p>
+                {transferTargetType === 'business' ? (
+                  <>
+                    {wallets.length < 2 && (
+                      <div className="flex items-start gap-2 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-3.5 py-3 text-xs font-medium text-[#92400E]">
+                        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#B45309]" />
+                        <span>
+                          Minimal butuh <strong>2 dompet</strong> untuk melakukan transfer antar dompet bisnis. Tambahkan dompet lain atau pilih tujuan <strong>Akun Kasir</strong>.
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="grid gap-3 sm:grid-cols-[1fr_auto_1fr] sm:items-end">
+                      <div>
+                        <label
+                          htmlFor="transfer-from-wallet"
+                          className="mb-1.5 block text-xs font-semibold text-[#374151]"
+                        >
+                          Dompet Asal
+                        </label>
+                        <select
+                          id="transfer-from-wallet"
+                          value={transferFromWalletId}
+                          onChange={(e) => handleTransferFromChange(e.target.value)}
+                          disabled={wallets.length < 2 || transferSubmitting}
+                          className="min-h-[44px] w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 text-sm font-medium text-[#111827] focus:border-[#1D4ED8] focus:ring-2 focus:ring-[#1D4ED8]/15 focus:outline-none disabled:bg-[#F3F4F6]"
+                        >
+                          {wallets.length === 0 ? (
+                            <option value="">Belum ada dompet</option>
+                          ) : (
+                            wallets.map((w) => {
+                              const bal =
+                                walletStatsMap.get(w.id)?.endingBalance ?? w.initialBalance;
+                              return (
+                                <option
+                                  key={w.id}
+                                  value={w.id}
+                                  disabled={w.id === transferToWalletId}
+                                >
+                                  {w.name} ({formatRupiah(bal)})
+                                  {w.id === transferToWalletId ? ' — dipilih di tujuan' : ''}
+                                </option>
+                              );
+                            })
+                          )}
+                        </select>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleSwapTransferWallets}
+                        disabled={wallets.length < 2 || transferSubmitting}
+                        className="inline-flex h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] px-3 text-xs font-semibold text-[#1D4ED8] transition-colors hover:bg-[#DBEAFE] disabled:opacity-50 sm:w-[44px] sm:px-0"
+                        title="Tukar dompet asal dan tujuan"
+                        aria-label="Tukar dompet asal dan tujuan"
+                      >
+                        <ArrowLeftRight className="h-4 w-4" />
+                        <span className="sm:hidden">Tukar Dompet</span>
+                      </button>
+
+                      <div>
+                        <label
+                          htmlFor="transfer-to-wallet"
+                          className="mb-1.5 block text-xs font-semibold text-[#374151]"
+                        >
+                          Dompet Tujuan
+                        </label>
+                        <select
+                          id="transfer-to-wallet"
+                          value={transferToWalletId}
+                          onChange={(e) => handleTransferToChange(e.target.value)}
+                          disabled={wallets.length < 2 || transferSubmitting}
+                          className="min-h-[44px] w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 text-sm font-medium text-[#111827] focus:border-[#1D4ED8] focus:ring-2 focus:ring-[#1D4ED8]/15 focus:outline-none disabled:bg-[#F3F4F6]"
+                        >
+                          {wallets.length < 2 ? (
+                            <option value="">Butuh dompet kedua</option>
+                          ) : (
+                            wallets.map((w) => {
+                              const bal =
+                                walletStatsMap.get(w.id)?.endingBalance ?? w.initialBalance;
+                              return (
+                                <option
+                                  key={w.id}
+                                  value={w.id}
+                                  disabled={w.id === transferFromWalletId}
+                                >
+                                  {w.name} ({formatRupiah(bal)})
+                                  {w.id === transferFromWalletId ? ' — sama dengan asal' : ''}
+                                </option>
+                              );
+                            })
+                          )}
+                        </select>
+                      </div>
                     </div>
-                    <div>
-                      <span className="font-semibold text-[#1E3A8A]">
-                        Tujuan: {transferToStat.wallet.name}
-                      </span>
-                      <p className="mt-0.5 font-mono text-[12px] font-bold text-[#111827] tabular-nums">
-                        {formatRupiah(transferToBalance)}
-                        {parsedTrxAmount > 0 && (
-                          <>
-                            {' → '}
-                            <span className="text-[#0F766E]">
-                              {formatRupiah(transferToBalance + parsedTrxAmount)}
-                            </span>
-                          </>
-                        )}
-                      </p>
+
+                    {/* Live transfer balance preview */}
+                    {transferFromStat && transferToStat && (
+                      <div className="grid gap-2.5 rounded-xl border border-[#DBEAFE] bg-[#EFF6FF]/60 p-3.5 text-xs sm:grid-cols-2">
+                        <div>
+                          <span className="font-semibold text-[#1E3A8A]">
+                            Asal: {transferFromStat.wallet.name}
+                          </span>
+                          <p className="mt-0.5 font-mono text-[12px] font-bold text-[#111827] tabular-nums">
+                            {formatRupiah(transferFromBalance)}
+                            {parsedTrxAmount > 0 && (
+                              <>
+                                {' → '}
+                                <span
+                                  className={
+                                    transferFromBalance - parsedTrxAmount < 0
+                                      ? 'text-[#B91C1C]'
+                                      : 'text-[#1D4ED8]'
+                                  }
+                                >
+                                  {formatRupiah(transferFromBalance - parsedTrxAmount)}
+                                </span>
+                              </>
+                            )}
+                          </p>
+                        </div>
+                        <div>
+                          <span className="font-semibold text-[#1E3A8A]">
+                            Tujuan: {transferToStat.wallet.name}
+                          </span>
+                          <p className="mt-0.5 font-mono text-[12px] font-bold text-[#111827] tabular-nums">
+                            {formatRupiah(transferToBalance)}
+                            {parsedTrxAmount > 0 && (
+                              <>
+                                {' → '}
+                                <span className="text-[#0F766E]">
+                                  {formatRupiah(transferToBalance + parsedTrxAmount)}
+                                </span>
+                              </>
+                            )}
+                          </p>
+                        </div>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {activeCashierUsers.length === 0 && (
+                      <div className="flex items-start gap-2 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-3.5 py-3 text-xs font-medium text-[#92400E]">
+                        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#B45309]" />
+                        <span>
+                          Belum ada akun kasir aktif. Daftarkan akun kasir melalui menu{' '}
+                          <strong>Manajemen → Karyawan</strong>.
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div>
+                        <label
+                          htmlFor="transfer-from-wallet-cashier"
+                          className="mb-1.5 block text-xs font-semibold text-[#374151]"
+                        >
+                          Dompet Bisnis Asal
+                        </label>
+                        <select
+                          id="transfer-from-wallet-cashier"
+                          value={transferFromWalletId}
+                          onChange={(e) => {
+                            setTransferFromWalletId(e.target.value);
+                            if (trxError) setTrxError(null);
+                          }}
+                          disabled={wallets.length === 0 || transferSubmitting}
+                          className="min-h-[44px] w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 text-sm font-medium text-[#111827] focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none disabled:bg-[#F3F4F6]"
+                        >
+                          {wallets.length === 0 ? (
+                            <option value="">Belum ada dompet</option>
+                          ) : (
+                            wallets.map((w) => {
+                              const bal =
+                                walletStatsMap.get(w.id)?.endingBalance ?? w.initialBalance;
+                              return (
+                                <option key={w.id} value={w.id}>
+                                  {w.name} ({formatRupiah(bal)})
+                                </option>
+                              );
+                            })
+                          )}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="transfer-to-cashier"
+                          className="mb-1.5 block text-xs font-semibold text-[#374151]"
+                        >
+                          Akun Kasir Tujuan
+                        </label>
+                        <select
+                          id="transfer-to-cashier"
+                          value={transferCashierUid}
+                          onChange={(e) => {
+                            setTransferCashierUid(e.target.value);
+                            if (trxError) setTrxError(null);
+                          }}
+                          disabled={activeCashierUsers.length === 0 || transferSubmitting}
+                          className="min-h-[44px] w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 text-sm font-medium text-[#111827] focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none disabled:bg-[#F3F4F6]"
+                        >
+                          {activeCashierUsers.length === 0 ? (
+                            <option value="">Belum ada kasir aktif</option>
+                          ) : (
+                            activeCashierUsers.map((u) => {
+                              const bal = cashierWalletBalanceMap.get(u.uid) ?? 0;
+                              return (
+                                <option key={u.uid} value={u.uid}>
+                                  {u.name} ({formatRupiah(bal)})
+                                </option>
+                              );
+                            })
+                          )}
+                        </select>
+                      </div>
                     </div>
-                  </div>
+
+                    {/* Live transfer preview: Business Wallet -> Cashier Wallet */}
+                    {(() => {
+                      const targetCashier = activeCashierUsers.find(
+                        (u) => u.uid === transferCashierUid
+                      );
+                      if (!transferFromStat || !targetCashier) return null;
+                      const targetBal = cashierWalletBalanceMap.get(targetCashier.uid) ?? 0;
+                      return (
+                        <div className="grid gap-2.5 rounded-xl border border-[#99F6E4] bg-[#F0FDFA]/70 p-3.5 text-xs sm:grid-cols-2">
+                          <div>
+                            <span className="font-semibold text-[#0F766E]">
+                              Asal: {transferFromStat.wallet.name}
+                            </span>
+                            <p className="mt-0.5 font-mono text-[12px] font-bold text-[#111827] tabular-nums">
+                              {formatRupiah(transferFromBalance)}
+                              {parsedTrxAmount > 0 && (
+                                <>
+                                  {' → '}
+                                  <span
+                                    className={
+                                      transferFromBalance - parsedTrxAmount < 0
+                                        ? 'text-[#B91C1C]'
+                                        : 'text-[#1D4ED8]'
+                                    }
+                                  >
+                                    {formatRupiah(transferFromBalance - parsedTrxAmount)}
+                                  </span>
+                                </>
+                              )}
+                            </p>
+                          </div>
+                          <div>
+                            <span className="font-semibold text-[#0F766E]">
+                              Dompet Kasir: {targetCashier.name}
+                            </span>
+                            <p className="mt-0.5 font-mono text-[12px] font-bold text-[#111827] tabular-nums">
+                              {formatRupiah(targetBal)}
+                              {parsedTrxAmount > 0 && (
+                                <>
+                                  {' → '}
+                                  <span className="text-[#047857]">
+                                    {formatRupiah(targetBal + parsedTrxAmount)}
+                                  </span>
+                                </>
+                              )}
+                            </p>
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </>
                 )}
 
                 <div className="grid gap-4 sm:grid-cols-2">
@@ -1467,7 +1824,9 @@ export function WalletView({
                 onChange={(e) => setTrxNote(e.target.value)}
                 placeholder={
                   formMode === 'transfer'
-                    ? 'Contoh: Tarik saldo Dana ke Rekening BCA'
+                    ? transferTargetType === 'cashier'
+                      ? 'Contoh: Transfer bayaran shift / bonus ke dompet kasir'
+                      : 'Contoh: Tarik saldo Dana ke Rekening BCA'
                     : trxType === 'expense'
                       ? 'Contoh: Beli kopi arabika 1 kg & susu'
                       : 'Contoh: Rekap penjualan shift pagi'
@@ -1599,12 +1958,18 @@ export function WalletView({
                 trxProofLoading ||
                 transferSubmitting ||
                 (formMode === 'transfer'
-                  ? wallets.length < 2 || transferInsufficient
+                  ? transferTargetType === 'cashier'
+                    ? wallets.length === 0 ||
+                      activeCashierUsers.length === 0 ||
+                      transferInsufficient
+                    : wallets.length < 2 || transferInsufficient
                   : wallets.length === 0)
               }
               className={`flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl px-5 text-sm font-bold text-white transition-colors active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 ${
                 formMode === 'transfer'
-                  ? 'bg-[#1D4ED8] hover:bg-[#1E40AF]'
+                  ? transferTargetType === 'cashier'
+                    ? 'bg-[#0F766E] hover:bg-[#115E59]'
+                    : 'bg-[#1D4ED8] hover:bg-[#1E40AF]'
                   : formMode === 'income'
                     ? 'bg-[#0F766E] hover:bg-[#115E59]'
                     : 'bg-[#B91C1C] hover:bg-[#991B1B]'
@@ -1619,7 +1984,11 @@ export function WalletView({
                 ) : (
                   <>
                     <ArrowLeftRight className="h-4 w-4" />
-                    <span>Proses Transfer</span>
+                    <span>
+                      {transferTargetType === 'cashier'
+                        ? 'Transfer ke Akun Kasir'
+                        : 'Proses Transfer'}
+                    </span>
                   </>
                 )
               ) : formMode === 'income' ? (
@@ -2788,6 +3157,8 @@ export function WalletView({
           setDeleteTrxTarget(null);
         }}
       />
+      </>
+      )}
     </div>
   );
 }

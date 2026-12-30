@@ -24,6 +24,7 @@ import {
   Check,
   KeyRound,
   ChevronDown,
+  X,
 } from 'lucide-react';
 import {
   AnnouncementItem,
@@ -34,7 +35,10 @@ import {
   AttendanceSettings,
   AttendanceSubmission,
   AuditLogEntry,
+  BankInfo,
   CartItem,
+  CashierWallet,
+  CashierWalletMutation,
   CategoryItem,
   ConnectionStatus,
   EmployeeAttendance,
@@ -52,6 +56,7 @@ import {
   WalletItem,
   WalletNote,
   WalletTransaction,
+  WalletWithdrawRequest,
 } from './types';
 import {
   loadAttendanceSettings,
@@ -184,6 +189,21 @@ import {
   deleteAnnouncementDoc,
   publishPublicMenuAnnouncement,
   updateLastSeenAnnouncementAtDoc,
+  CashierWalletMutationPayload,
+  subscribeMyCashierWallet,
+  subscribeMyCashierWalletMutations,
+  subscribeAllCashierWallets,
+  subscribeAllCashierWalletMutations,
+  recordCashierWalletMutationAtomic,
+  updateMyBankInfoDoc,
+  CreateWithdrawRequestPayload,
+  subscribeMyWithdrawRequests,
+  subscribeAllWithdrawRequests,
+  createWithdrawRequestDoc,
+  approveWithdrawRequestAtomic,
+  rejectWithdrawRequestAtomic,
+  WalletToCashierTransferPayload,
+  createWalletToCashierTransferAtomic,
 } from './lib/firestoreService';
 import {
   DEFAULT_EMPLOYEE_WAGES,
@@ -198,6 +218,7 @@ import { PosView } from './components/PosView';
 import { OrdersView } from './components/OrdersView';
 import { MenuManagerView } from './components/MenuManagerView';
 import { WalletView } from './components/WalletView';
+import { CashierWalletView } from './components/CashierWalletView';
 import { StockOpnameView } from './components/StockOpnameView';
 import { ReportView } from './components/ReportView';
 import { EmployeeView } from './components/EmployeeView';
@@ -243,6 +264,16 @@ export default function App() {
   const [wallets, setWallets] = useState<WalletItem[]>([]);
   const [walletTransactions, setWalletTransactions] = useState<WalletTransaction[]>([]);
   const [walletNotes, setWalletNotes] = useState<WalletNote[]>([]);
+  const [myCashierWallet, setMyCashierWallet] = useState<CashierWallet | null>(null);
+  const [myCashierWalletMutations, setMyCashierWalletMutations] = useState<
+    CashierWalletMutation[]
+  >([]);
+  const [allCashierWallets, setAllCashierWallets] = useState<CashierWallet[]>([]);
+  const [allCashierWalletMutations, setAllCashierWalletMutations] = useState<
+    CashierWalletMutation[]
+  >([]);
+  const [myWithdrawRequests, setMyWithdrawRequests] = useState<WalletWithdrawRequest[]>([]);
+  const [allWithdrawRequests, setAllWithdrawRequests] = useState<WalletWithdrawRequest[]>([]);
   const [ownerNotes, setOwnerNotes] = useState<OwnerNote[]>([]);
   const [stockItems, setStockItems] = useState<StockItem[]>([]);
   const [stockOpnameLogs, setStockOpnameLogs] = useState<StockOpnameLog[]>([]);
@@ -278,12 +309,14 @@ export default function App() {
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
   const [resetSignal, setResetSignal] = useState(0);
   const [openOwnerNavGroup, setOpenOwnerNavGroup] = useState<string | null>(null);
+  const [openMobileOwnerNavGroup, setOpenMobileOwnerNavGroup] = useState<string | null>(null);
   const ownerNavRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
-    if (!openOwnerNavGroup) return;
+    if (!openOwnerNavGroup && !openMobileOwnerNavGroup) return;
     const handlePointerDown = (e: MouseEvent | TouchEvent) => {
       if (
+        openOwnerNavGroup &&
         ownerNavRef.current &&
         e.target instanceof Node &&
         !ownerNavRef.current.contains(e.target)
@@ -294,6 +327,7 @@ export default function App() {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setOpenOwnerNavGroup(null);
+        setOpenMobileOwnerNavGroup(null);
       }
     };
     document.addEventListener('mousedown', handlePointerDown);
@@ -304,7 +338,7 @@ export default function App() {
       document.removeEventListener('touchstart', handlePointerDown);
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [openOwnerNavGroup]);
+  }, [openOwnerNavGroup, openMobileOwnerNavGroup]);
 
   const [activeReceipt, setActiveReceipt] = useState<{
     transaction: Transaction;
@@ -415,6 +449,12 @@ export default function App() {
         setWallets([]);
         setWalletTransactions([]);
         setWalletNotes([]);
+        setMyCashierWallet(null);
+        setMyCashierWalletMutations([]);
+        setAllCashierWallets([]);
+        setAllCashierWalletMutations([]);
+        setMyWithdrawRequests([]);
+        setAllWithdrawRequests([]);
         setOwnerNotes([]);
         setStockItems([]);
         setStockOpnameLogs([]);
@@ -476,6 +516,7 @@ export default function App() {
               setActiveTab((curr) =>
                 curr === 'kasir' ||
                 curr === 'pesanan' ||
+                curr === 'dompet' ||
                 curr === 'karyawan' ||
                 curr === 'pengaturan'
                   ? curr
@@ -684,6 +725,41 @@ export default function App() {
           })
         : () => {};
 
+    // Read-only personal wallet strictly scoped to logged-in Kasir UID
+    const unsubMyCashierWallet =
+      userProfile && userProfile.role === 'kasir'
+        ? subscribeMyCashierWallet(
+            userProfile.uid,
+            (walletDoc, fromCache) => {
+              setMyCashierWallet(walletDoc);
+              clearSyncError('cashierWallets', fromCache);
+            },
+            (error) => recordSyncError('cashierWallets', error)
+          )
+        : () => {};
+
+    const unsubMyCashierWalletMutations =
+      userProfile && userProfile.role === 'kasir'
+        ? subscribeMyCashierWalletMutations(userProfile.uid, {
+            onData: (items, fromCache) => {
+              setMyCashierWalletMutations(items);
+              clearSyncError('cashierWalletMutations', fromCache);
+            },
+            onError: (error) => recordSyncError('cashierWalletMutations', error),
+          })
+        : () => {};
+
+    const unsubMyWithdrawRequests =
+      userProfile && userProfile.role === 'kasir'
+        ? subscribeMyWithdrawRequests(userProfile.uid, {
+            onData: (items, fromCache) => {
+              setMyWithdrawRequests(items);
+              clearSyncError('walletWithdrawRequests', fromCache);
+            },
+            onError: (error) => recordSyncError('walletWithdrawRequests', error),
+          })
+        : () => {};
+
     // Open crew announcements (safe for both Kasir & Owner; NEVER contains internal Owner data)
     const unsubAnnouncements = subscribeAnnouncements({
       onData: (items, fromCache) => {
@@ -704,6 +780,9 @@ export default function App() {
       unsubMyEmployee();
       unsubMyAttendance();
       unsubMyKasirNotes();
+      unsubMyCashierWallet();
+      unsubMyCashierWalletMutations();
+      unsubMyWithdrawRequests();
       unsubAnnouncements();
     };
   }, [uid, isStaffActive, userProfile?.role]);
@@ -738,6 +817,9 @@ export default function App() {
       setWallets([]);
       setWalletTransactions([]);
       setWalletNotes([]);
+      setAllCashierWallets([]);
+      setAllCashierWalletMutations([]);
+      setAllWithdrawRequests([]);
       setOwnerNotes([]);
       setStockItems([]);
       setStockOpnameLogs([]);
@@ -812,6 +894,30 @@ export default function App() {
         clearSyncError('walletNotes', fromCache);
       },
       onError: (error) => recordSyncError('walletNotes', error),
+    });
+
+    const unsubAllCashierWallets = subscribeAllCashierWallets({
+      onData: (items, fromCache) => {
+        setAllCashierWallets(items);
+        clearSyncError('cashierWallets', fromCache);
+      },
+      onError: (error) => recordSyncError('cashierWallets', error),
+    });
+
+    const unsubAllCashierWalletMutations = subscribeAllCashierWalletMutations({
+      onData: (items, fromCache) => {
+        setAllCashierWalletMutations(items);
+        clearSyncError('cashierWalletMutations', fromCache);
+      },
+      onError: (error) => recordSyncError('cashierWalletMutations', error),
+    });
+
+    const unsubAllWithdrawRequests = subscribeAllWithdrawRequests({
+      onData: (items, fromCache) => {
+        setAllWithdrawRequests(items);
+        clearSyncError('walletWithdrawRequests', fromCache);
+      },
+      onError: (error) => recordSyncError('walletWithdrawRequests', error),
     });
 
     const unsubOwnerNotes = subscribeOwnerNotes({
@@ -895,6 +1001,9 @@ export default function App() {
       unsubWallets();
       unsubMutations();
       unsubWalletNotes();
+      unsubAllCashierWallets();
+      unsubAllCashierWalletMutations();
+      unsubAllWithdrawRequests();
       unsubOwnerNotes();
       unsubStockItems();
       unsubStockOpnameLogs();
@@ -935,6 +1044,7 @@ export default function App() {
     hasRedirectedUidRef.current = null;
     pendingLoginAuditRef.current = false;
     setOpenOwnerNavGroup(null);
+    setOpenMobileOwnerNavGroup(null);
     setLogoutConfirmOpen(false);
     setLoggingOut(false);
     setActiveTab('kasir');
@@ -944,6 +1054,12 @@ export default function App() {
     setWallets([]);
     setWalletTransactions([]);
     setWalletNotes([]);
+    setMyCashierWallet(null);
+    setMyCashierWalletMutations([]);
+    setAllCashierWallets([]);
+    setAllCashierWalletMutations([]);
+    setMyWithdrawRequests([]);
+    setAllWithdrawRequests([]);
     setOwnerNotes([]);
     setStockItems([]);
     setStockOpnameLogs([]);
@@ -983,6 +1099,7 @@ export default function App() {
             setActiveTab((curr) =>
               curr === 'kasir' ||
               curr === 'pesanan' ||
+              curr === 'dompet' ||
               curr === 'karyawan' ||
               curr === 'pengaturan'
                 ? curr
@@ -1903,6 +2020,38 @@ export default function App() {
     );
   };
 
+  const handleTransferToCashierWallet = async (
+    payload: WalletToCashierTransferPayload
+  ): Promise<void> => {
+    if (!ensureOwnerWritable()) {
+      throw new Error('Transfer ke akun kasir hanya dapat dilakukan oleh akun Owner.');
+    }
+    const result = await createWalletToCashierTransferAtomic(payload, userProfile);
+    setWalletTransactions((prev) => {
+      const next = [
+        result.outMutation,
+        ...prev.filter((t) => t.id !== result.outMutation.id),
+      ];
+      saveWalletTransactions(next);
+      return next;
+    });
+    setAllCashierWallets((prev) =>
+      [
+        result.cashierWallet,
+        ...prev.filter((w) => w.cashierUid !== result.cashierWallet.cashierUid),
+      ].sort((a, b) => a.cashierName.localeCompare(b.cashierName, 'id'))
+    );
+    setAllCashierWalletMutations((prev) =>
+      [
+        result.cashierMutation,
+        ...prev.filter((m) => m.id !== result.cashierMutation.id),
+      ].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+    );
+    showToast(
+      `Transfer Rp ${Math.round(payload.amount).toLocaleString('id-ID')} dari ${result.fromWalletName} ke Kasir ${result.cashierName} berhasil`
+    );
+  };
+
   const handleAddExpenseCategory = (category: string) => {
     if (!ensureOwnerWritable()) return;
     const base = expenseCategories.length > 0 ? expenseCategories : DEFAULT_EXPENSE_CATEGORIES;
@@ -1993,6 +2142,118 @@ export default function App() {
     } catch (error) {
       showToast(error instanceof Error ? error.message : formatFirebaseErrorMessage(error));
     }
+  };
+
+  // Owner-only Cashier Wallet atomic mutation handler (cashierWallets + cashierWalletMutations + auditLogs)
+  const handleRecordCashierWalletMutation = async (
+    payload: CashierWalletMutationPayload
+  ): Promise<void> => {
+    if (!ensureOwnerWritable()) {
+      throw new Error('Aksi ini hanya dapat dilakukan oleh akun Owner.');
+    }
+    const { wallet, mutation } = await recordCashierWalletMutationAtomic(
+      payload,
+      userProfile
+    );
+    setAllCashierWallets((prev) =>
+      [wallet, ...prev.filter((w) => w.cashierUid !== wallet.cashierUid)].sort((a, b) =>
+        a.cashierName.localeCompare(b.cashierName, 'id')
+      )
+    );
+    setAllCashierWalletMutations((prev) =>
+      [mutation, ...prev.filter((m) => m.id !== mutation.id)].sort((a, b) =>
+        (b.createdAt || '').localeCompare(a.createdAt || '')
+      )
+    );
+    showToast(
+      mutation.type === 'in'
+        ? `Dompet ${wallet.cashierName} diisi Rp ${Math.round(mutation.amount).toLocaleString('id-ID')}`
+        : `Ambil uang ${wallet.cashierName} Rp ${Math.round(mutation.amount).toLocaleString('id-ID')} dicatat`
+    );
+  };
+
+  // Cashier withdraw request-approval workflow (Kasir submits -> Owner approves/rejects atomically)
+  const handleSubmitWithdrawRequest = async (
+    payload: CreateWithdrawRequestPayload
+  ): Promise<void> => {
+    if (!userProfile || !userProfile.isActive) {
+      throw new Error('Sesi akun tidak aktif. Silakan masuk ulang.');
+    }
+    const created = await createWithdrawRequestDoc(payload, userProfile);
+    setMyWithdrawRequests((prev) =>
+      [created, ...prev.filter((r) => r.id !== created.id)].sort((a, b) =>
+        (b.requestedAt || '').localeCompare(a.requestedAt || '')
+      )
+    );
+    void logAuditEvent(userProfile, {
+      action: 'wallet_withdraw.request',
+      targetType: 'walletWithdrawRequests',
+      targetId: created.id,
+      summary: `Ajukan tarik saldo ${created.cashierName} · Rp ${Math.round(created.amount).toLocaleString('id-ID')} (${
+        created.method === 'transfer' && created.bankInfo
+          ? `Transfer ${created.bankInfo.bankName} ${created.bankInfo.accountNumber}`
+          : 'Tunai'
+      })`,
+    });
+    showToast('Pengajuan tarik saldo dikirim ke Owner');
+  };
+
+  const handleApproveWithdrawRequest = async (
+    req: WalletWithdrawRequest,
+    ownerNote: string
+  ): Promise<void> => {
+    if (!ensureOwnerWritable()) {
+      throw new Error('Aksi ini hanya dapat dilakukan oleh akun Owner.');
+    }
+    const { request: updatedReq, wallet, mutation } = await approveWithdrawRequestAtomic(
+      req,
+      ownerNote,
+      userProfile
+    );
+    setAllWithdrawRequests((prev) =>
+      prev
+        .map((r) => (r.id === updatedReq.id ? updatedReq : r))
+        .sort((a, b) => (b.requestedAt || '').localeCompare(a.requestedAt || ''))
+    );
+    setAllCashierWallets((prev) =>
+      [wallet, ...prev.filter((w) => w.cashierUid !== wallet.cashierUid)].sort((a, b) =>
+        a.cashierName.localeCompare(b.cashierName, 'id')
+      )
+    );
+    setAllCashierWalletMutations((prev) =>
+      [mutation, ...prev.filter((m) => m.id !== mutation.id)].sort((a, b) =>
+        (b.createdAt || '').localeCompare(a.createdAt || '')
+      )
+    );
+    triggerCelebration();
+    showToast(
+      `Pencairan ${wallet.cashierName} Rp ${Math.round(mutation.amount).toLocaleString('id-ID')} disetujui`
+    );
+  };
+
+  const handleRejectWithdrawRequest = async (
+    req: WalletWithdrawRequest,
+    ownerNote: string
+  ): Promise<void> => {
+    if (!ensureOwnerWritable()) {
+      throw new Error('Aksi ini hanya dapat dilakukan oleh akun Owner.');
+    }
+    const updatedReq = await rejectWithdrawRequestAtomic(req, ownerNote, userProfile);
+    setAllWithdrawRequests((prev) =>
+      prev
+        .map((r) => (r.id === updatedReq.id ? updatedReq : r))
+        .sort((a, b) => (b.requestedAt || '').localeCompare(a.requestedAt || ''))
+    );
+    showToast(`Pengajuan tarik saldo ${req.cashierName} ditolak`);
+  };
+
+  const handleOpenBankSettings = () => {
+    setActiveTab('pengaturan');
+    window.setTimeout(() => {
+      document
+        .getElementById('rekening-pencairan')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 120);
   };
 
   // Owner-only Dashboard Notes CRUD handlers (Firestore ownerNotes + auditLogs)
@@ -2675,6 +2936,24 @@ export default function App() {
     }
   };
 
+  const handleUpdateMyBankInfo = async (bankInfo: BankInfo): Promise<void> => {
+    if (!userProfile || !userProfile.isActive) {
+      const msg = 'Sesi akun tidak aktif.';
+      showToast(msg);
+      throw new Error(msg);
+    }
+    try {
+      const saved = await updateMyBankInfoDoc(userProfile, bankInfo);
+      setUserProfile((prev) => (prev ? { ...prev, bankInfo: saved } : prev));
+      showToast('Rekening pencairan berhasil disimpan');
+    } catch (error) {
+      const msg =
+        error instanceof Error ? error.message : 'Gagal menyimpan rekening ke Firestore.';
+      showToast(msg);
+      throw error instanceof Error ? error : new Error(msg);
+    }
+  };
+
   const handleChangeOwnPassword = async (
     currentPassword: string,
     newPassword: string
@@ -2757,21 +3036,24 @@ export default function App() {
     );
   }
 
-  const kasirNavItems: { id: AppTab; label: string }[] = [
-    { id: 'kasir', label: 'Kasir' },
-    { id: 'pesanan', label: 'Pesanan' },
-    { id: 'karyawan', label: 'Karyawan' },
-    { id: 'pengaturan', label: 'Pengaturan' },
+  const kasirNavItems: { id: AppTab; label: string; icon: typeof Store }[] = [
+    { id: 'kasir', label: 'Kasir', icon: Store },
+    { id: 'pesanan', label: 'Pesanan', icon: ClipboardList },
+    { id: 'dompet', label: 'Dompet', icon: Wallet },
+    { id: 'karyawan', label: 'Karyawan', icon: Users },
+    { id: 'pengaturan', label: 'Pengaturan', icon: Settings },
   ];
 
   const ownerNavGroups: {
     id: string;
     label: string;
+    icon: typeof Store;
     items: { id: AppTab; label: string; icon: typeof Store }[];
   }[] = [
     {
       id: 'operasional',
       label: 'Operasional',
+      icon: Store,
       items: [
         { id: 'kasir', label: 'Kasir', icon: Store },
         { id: 'pesanan', label: 'Pesanan', icon: ClipboardList },
@@ -2781,6 +3063,7 @@ export default function App() {
     {
       id: 'keuangan',
       label: 'Keuangan',
+      icon: Wallet,
       items: [
         { id: 'dompet', label: 'Dompet', icon: Wallet },
         { id: 'laporan', label: 'Laporan', icon: BarChart3 },
@@ -2789,6 +3072,7 @@ export default function App() {
     {
       id: 'manajemen',
       label: 'Manajemen',
+      icon: Package,
       items: [
         { id: 'stok', label: 'Stock Opname', icon: Package },
         { id: 'karyawan', label: 'Karyawan', icon: Users },
@@ -2796,6 +3080,9 @@ export default function App() {
       ],
     },
   ];
+  const activeMobileOwnerGroup = isOwnerRole
+    ? ownerNavGroups.find((g) => g.id === openMobileOwnerNavGroup) ?? null
+    : null;
 
   const syncErrorEntries = Object.entries(syncErrors);
   const permissionDeniedCollections = syncErrorEntries
@@ -2877,6 +3164,7 @@ export default function App() {
             type="button"
             onClick={() => {
               setOpenOwnerNavGroup(null);
+              setOpenMobileOwnerNavGroup(null);
               setActiveTab(isOwnerRole ? 'dashboard' : 'kasir');
             }}
             className="flex shrink-0 items-center gap-2 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0F766E] sm:gap-2.5"
@@ -3000,15 +3288,17 @@ export default function App() {
             </nav>
           ) : (
             <nav
-              className="hidden items-center gap-5 md:flex lg:gap-7"
+              className="hidden items-center gap-4 md:flex lg:gap-6"
               aria-label="Navigasi utama"
             >
               {kasirNavItems.map((item) => {
                 const isActive = activeTab === item.id;
+                const NavIcon = item.icon;
                 return (
                   <button
                     key={item.id}
                     type="button"
+                    aria-current={isActive ? 'page' : undefined}
                     onClick={() => setActiveTab(item.id)}
                     className={`relative flex h-[61px] shrink-0 items-center gap-1.5 whitespace-nowrap px-0.5 text-sm font-semibold transition-colors ${
                       isActive
@@ -3016,6 +3306,11 @@ export default function App() {
                         : 'text-[#4B5563] hover:text-[#111827]'
                     }`}
                   >
+                    <NavIcon
+                      className={`h-4 w-4 shrink-0 ${
+                        isActive ? 'text-[#0F766E]' : 'text-[#6B7280]'
+                      }`}
+                    />
                     <span>{item.label}</span>
                     {isActive && (
                       <span
@@ -3068,7 +3363,10 @@ export default function App() {
               onCreateAnnouncement={handleCreateAnnouncement}
               onUpdateAnnouncement={handleUpdateAnnouncement}
               onDeleteAnnouncement={handleDeleteAnnouncement}
-              onBeforeOpen={() => setOpenOwnerNavGroup(null)}
+              onBeforeOpen={() => {
+                setOpenOwnerNavGroup(null);
+                setOpenMobileOwnerNavGroup(null);
+              }}
             />
 
             <span
@@ -3092,7 +3390,10 @@ export default function App() {
             {isOwnerRole && (
               <button
                 type="button"
-                onClick={() => setActiveTab('pengaturan')}
+                onClick={() => {
+                  setOpenMobileOwnerNavGroup(null);
+                  setActiveTab('pengaturan');
+                }}
                 className={`inline-flex h-[36px] w-[36px] items-center justify-center rounded-lg border transition-all duration-150 active:scale-[0.98] md:hidden ${
                   activeTab === 'pengaturan'
                     ? 'border-[#0F766E] bg-[#F0FDFA] text-[#0F766E]'
@@ -3109,6 +3410,7 @@ export default function App() {
               type="button"
               onClick={() => {
                 setOpenOwnerNavGroup(null);
+                setOpenMobileOwnerNavGroup(null);
                 setLogoutConfirmOpen(true);
               }}
               className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#E5E7EB] bg-white px-3 text-xs font-semibold text-[#111827] transition-all duration-150 hover:bg-[#F3F4F6] active:scale-[0.98]"
@@ -3214,6 +3516,9 @@ export default function App() {
               onRejectDeleteRequest={handleRejectDeleteRequest}
               onApproveEditRequest={handleApproveEditRequest}
               onRejectEditRequest={handleRejectEditRequest}
+              withdrawRequests={allWithdrawRequests}
+              onApproveWithdrawRequest={handleApproveWithdrawRequest}
+              onRejectWithdrawRequest={handleRejectWithdrawRequest}
             />
           ) : (
             <OwnerAccessDenied featureName="Dashboard Owner" userProfile={userProfile} />
@@ -3273,26 +3578,49 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'dompet' && (
-          <WalletView
-            wallets={wallets}
-            walletTransactions={walletTransactions}
-            walletNotes={walletNotes}
-            expenseCategories={expenseCategories}
-            userProfile={userProfile}
-            onAddWallet={handleAddWallet}
-            onUpdateWallet={handleUpdateWallet}
-            onDeleteWallet={handleDeleteWallet}
-            onAddWalletTransaction={handleAddWalletTransaction}
-            onUpdateWalletTransaction={handleUpdateWalletTransaction}
-            onDeleteWalletTransaction={handleDeleteWalletTransaction}
-            onTransferBetweenWallets={handleTransferBetweenWallets}
-            onAddExpenseCategory={handleAddExpenseCategory}
-            onCreateWalletNote={handleCreateWalletNote}
-            onUpdateWalletNote={handleUpdateWalletNote}
-            onDeleteWalletNote={handleDeleteWalletNote}
-          />
-        )}
+        {activeTab === 'dompet' &&
+          (isOwnerRole ? (
+            <WalletView
+              wallets={wallets}
+              walletTransactions={walletTransactions}
+              walletNotes={walletNotes}
+              expenseCategories={expenseCategories}
+              userProfile={userProfile}
+              onAddWallet={handleAddWallet}
+              onUpdateWallet={handleUpdateWallet}
+              onDeleteWallet={handleDeleteWallet}
+              onAddWalletTransaction={handleAddWalletTransaction}
+              onUpdateWalletTransaction={handleUpdateWalletTransaction}
+              onDeleteWalletTransaction={handleDeleteWalletTransaction}
+              onTransferBetweenWallets={handleTransferBetweenWallets}
+              onTransferToCashierWallet={handleTransferToCashierWallet}
+              onAddExpenseCategory={handleAddExpenseCategory}
+              onCreateWalletNote={handleCreateWalletNote}
+              onUpdateWalletNote={handleUpdateWalletNote}
+              onDeleteWalletNote={handleDeleteWalletNote}
+              cashierUsers={cashierUsers}
+              cashierWallets={allCashierWallets}
+              cashierWalletMutations={allCashierWalletMutations}
+              withdrawRequests={allWithdrawRequests}
+              employees={employees}
+              employeeAttendance={employeeAttendance}
+              attendanceSubmissions={attendanceSubmissions}
+              onRecordCashierWalletMutation={handleRecordCashierWalletMutation}
+              onApproveWithdrawRequest={handleApproveWithdrawRequest}
+              onRejectWithdrawRequest={handleRejectWithdrawRequest}
+            />
+          ) : userProfile && userProfile.isActive && userProfile.role === 'kasir' ? (
+            <CashierWalletView
+              userProfile={userProfile}
+              wallet={myCashierWallet}
+              mutations={myCashierWalletMutations}
+              withdrawRequests={myWithdrawRequests}
+              onSubmitWithdrawRequest={handleSubmitWithdrawRequest}
+              onOpenBankSettings={handleOpenBankSettings}
+            />
+          ) : (
+            <OwnerAccessDenied featureName="Dompet" userProfile={userProfile} />
+          ))}
 
         {activeTab === 'stok' &&
           (isOwnerRole ? (
@@ -3375,6 +3703,7 @@ export default function App() {
               userProfile={userProfile}
               onUpdateProfile={handleUpdateMyProfile}
               onChangePassword={handleChangeOwnPassword}
+              onUpdateBankInfo={handleUpdateMyBankInfo}
             />
           ) : (
             <OwnerAccessDenied featureName="Pengaturan" userProfile={userProfile} />
@@ -3384,138 +3713,178 @@ export default function App() {
 
       <CelebrationBurst burstId={celebrationId} />
 
+      {/* Mobile Owner Bottom Sheet / Popover for Nav Groups */}
+      {isOwnerRole && activeMobileOwnerGroup && (
+        <>
+          <div
+            className="animate-sekop-backdrop no-print fixed inset-0 z-[41] bg-black/30 backdrop-blur-[1px] md:hidden print:hidden"
+            onClick={() => setOpenMobileOwnerNavGroup(null)}
+            aria-hidden="true"
+          />
+          <div
+            role="menu"
+            aria-label={`Menu ${activeMobileOwnerGroup.label}`}
+            className="animate-sekop-modal no-print fixed right-3 bottom-[72px] left-3 z-[42] overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-2xl md:hidden print:hidden"
+          >
+            <div className="flex items-center justify-between border-b border-[#F3F4F6] px-4 py-2.5">
+              <div className="flex items-center gap-2">
+                {(() => {
+                  const GroupIcon = activeMobileOwnerGroup.icon;
+                  return <GroupIcon className="h-4 w-4 text-[#0F766E]" />;
+                })()}
+                <span className="font-display text-sm font-bold text-[#111827]">
+                  {activeMobileOwnerGroup.label}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOpenMobileOwnerNavGroup(null)}
+                className="flex h-7 w-7 items-center justify-center rounded-lg text-[#6B7280] transition-colors hover:bg-[#F3F4F6] hover:text-[#111827]"
+                aria-label={`Tutup menu ${activeMobileOwnerGroup.label}`}
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 gap-1 p-2">
+              {activeMobileOwnerGroup.items.map((sub) => {
+                const SubIcon = sub.icon;
+                const isSubActive = activeTab === sub.id;
+                return (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    role="menuitem"
+                    aria-current={isSubActive ? 'page' : undefined}
+                    onClick={() => {
+                      setActiveTab(sub.id);
+                      setOpenMobileOwnerNavGroup(null);
+                    }}
+                    className={`flex min-h-[46px] w-full items-center justify-between rounded-xl px-3.5 text-left text-sm font-semibold transition-all duration-150 active:scale-[0.98] ${
+                      isSubActive
+                        ? 'bg-[#F0FDFA] text-[#0F766E]'
+                        : 'text-[#374151] hover:bg-[#F3F4F6] hover:text-[#111827]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-3">
+                      <span
+                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+                          isSubActive
+                            ? 'bg-[#CCFBF1] text-[#0F766E]'
+                            : 'bg-[#F3F4F6] text-[#4B5563]'
+                        }`}
+                      >
+                        <SubIcon className="h-4 w-4" />
+                      </span>
+                      <span>{sub.label}</span>
+                    </span>
+                    {isSubActive && (
+                      <span className="h-2 w-2 rounded-full bg-[#0F766E]" aria-hidden="true" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </>
+      )}
+
       {/* Mobile Bottom Navigation Bar */}
       <nav
-        className="no-print fixed right-0 bottom-0 left-0 z-40 border-t border-[#E5E7EB] bg-white/95 backdrop-blur-sm md:hidden print:hidden"
+        className={`no-print fixed right-0 bottom-0 left-0 border-t border-[#E5E7EB] bg-white/95 backdrop-blur-sm md:hidden print:hidden ${
+          activeMobileOwnerGroup ? 'z-[43]' : 'z-40'
+        }`}
         aria-label="Navigasi seluler"
       >
-        <div
-          className={`grid h-16 items-center ${
-            isOwnerRole ? 'grid-cols-8' : 'grid-cols-4'
-          }`}
-        >
-          {isOwnerRole && (
+        {isOwnerRole ? (
+          <div className="grid h-16 grid-cols-4 items-center">
             <button
               type="button"
-              onClick={() => setActiveTab('dashboard')}
-              className={`flex h-full flex-col items-center justify-center gap-0.5 transition-colors ${
+              aria-current={activeTab === 'dashboard' ? 'page' : undefined}
+              onClick={() => {
+                setOpenMobileOwnerNavGroup(null);
+                setActiveTab('dashboard');
+              }}
+              className={`relative flex h-full min-w-0 flex-col items-center justify-center gap-1 px-1 transition-colors active:scale-[0.97] ${
                 activeTab === 'dashboard' ? 'text-[#0F766E]' : 'text-[#6B7280]'
               }`}
             >
-              <LayoutDashboard className="h-[18px] w-[18px]" />
-              <span className="text-[9px] font-semibold">Dash</span>
+              {activeTab === 'dashboard' && (
+                <span
+                  className="absolute top-0 right-3 left-3 h-[2px] rounded-b-full bg-[#0F766E]"
+                  aria-hidden="true"
+                />
+              )}
+              <LayoutDashboard className="h-5 w-5 shrink-0" />
+              <span className="truncate text-[10.5px] font-semibold">Dashboard</span>
             </button>
-          )}
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('kasir')}
-            className={`flex h-full flex-col items-center justify-center gap-0.5 transition-colors ${
-              activeTab === 'kasir' ? 'text-[#0F766E]' : 'text-[#6B7280]'
-            }`}
-          >
-            <Store className={isOwnerRole ? 'h-[18px] w-[18px]' : 'h-5 w-5'} />
-            <span className={isOwnerRole ? 'text-[9px] font-semibold' : 'text-[10px] font-semibold'}>
-              Kasir
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('pesanan')}
-            className={`flex h-full flex-col items-center justify-center gap-0.5 transition-colors ${
-              activeTab === 'pesanan' ? 'text-[#0F766E]' : 'text-[#6B7280]'
-            }`}
-          >
-            <ClipboardList className={isOwnerRole ? 'h-[18px] w-[18px]' : 'h-5 w-5'} />
-            <span className={isOwnerRole ? 'text-[9px] font-semibold' : 'text-[10px] font-semibold'}>
-              {isOwnerRole ? 'Order' : 'Pesanan'}
-            </span>
-          </button>
-
-          {isOwnerRole && (
-            <>
-              <button
-                type="button"
-                onClick={() => setActiveTab('menu')}
-                className={`flex h-full flex-col items-center justify-center gap-0.5 transition-colors ${
-                  activeTab === 'menu' ? 'text-[#0F766E]' : 'text-[#6B7280]'
-                }`}
-              >
-                <UtensilsCrossed className="h-[18px] w-[18px]" />
-                <span className="text-[9px] font-semibold">Menu</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab('dompet')}
-                className={`flex h-full flex-col items-center justify-center gap-0.5 transition-colors ${
-                  activeTab === 'dompet' ? 'text-[#0F766E]' : 'text-[#6B7280]'
-                }`}
-              >
-                <Wallet className="h-[18px] w-[18px]" />
-                <span className="text-[9px] font-semibold">Dompet</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab('stok')}
-                className={`flex h-full flex-col items-center justify-center gap-0.5 transition-colors ${
-                  activeTab === 'stok' ? 'text-[#0F766E]' : 'text-[#6B7280]'
-                }`}
-              >
-                <Package className="h-[18px] w-[18px]" />
-                <span className="text-[9px] font-semibold">Stok</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab('laporan')}
-                className={`flex h-full flex-col items-center justify-center gap-0.5 transition-colors ${
-                  activeTab === 'laporan' ? 'text-[#0F766E]' : 'text-[#6B7280]'
-                }`}
-              >
-                <BarChart3 className="h-[18px] w-[18px]" />
-                <span className="text-[9px] font-semibold">Lapor</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab('karyawan')}
-                className={`flex h-full flex-col items-center justify-center gap-0.5 transition-colors ${
-                  activeTab === 'karyawan' ? 'text-[#0F766E]' : 'text-[#6B7280]'
-                }`}
-              >
-                <Users className="h-[18px] w-[18px]" />
-                <span className="text-[9px] font-semibold">Staf</span>
-              </button>
-            </>
-          )}
-          {!isOwnerRole && (
-            <>
-              <button
-                type="button"
-                onClick={() => setActiveTab('karyawan')}
-                className={`flex h-full flex-col items-center justify-center gap-0.5 transition-colors ${
-                  activeTab === 'karyawan' ? 'text-[#0F766E]' : 'text-[#6B7280]'
-                }`}
-              >
-                <Users className="h-5 w-5" />
-                <span className="text-[10px] font-semibold">Karyawan</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('pengaturan')}
-                className={`flex h-full flex-col items-center justify-center gap-0.5 transition-colors ${
-                  activeTab === 'pengaturan' ? 'text-[#0F766E]' : 'text-[#6B7280]'
-                }`}
-              >
-                <Settings className="h-5 w-5" />
-                <span className="text-[10px] font-semibold">Pengaturan</span>
-              </button>
-            </>
-          )}
-        </div>
+            {ownerNavGroups.map((group) => {
+              const GroupIcon = group.icon;
+              const isGroupOpen = openMobileOwnerNavGroup === group.id;
+              const isGroupActive = group.items.some((sub) => sub.id === activeTab);
+              const highlighted = isGroupActive || isGroupOpen;
+              return (
+                <button
+                  key={group.id}
+                  type="button"
+                  aria-expanded={isGroupOpen}
+                  aria-haspopup="menu"
+                  onClick={() =>
+                    setOpenMobileOwnerNavGroup((prev) =>
+                      prev === group.id ? null : group.id
+                    )
+                  }
+                  className={`relative flex h-full min-w-0 flex-col items-center justify-center gap-1 px-1 transition-colors active:scale-[0.97] ${
+                    highlighted ? 'text-[#0F766E]' : 'text-[#6B7280]'
+                  }`}
+                >
+                  {highlighted && (
+                    <span
+                      className="absolute top-0 right-3 left-3 h-[2px] rounded-b-full bg-[#0F766E]"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <GroupIcon className="h-5 w-5 shrink-0" />
+                  <span className="inline-flex max-w-full items-center gap-0.5 text-[10.5px] font-semibold">
+                    <span className="truncate">{group.label}</span>
+                    <ChevronDown
+                      className={`h-3 w-3 shrink-0 transition-transform duration-150 ${
+                        isGroupOpen ? 'rotate-180 text-[#0F766E]' : 'opacity-70'
+                      }`}
+                    />
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="grid h-16 grid-cols-5 items-center">
+            {kasirNavItems.map((item) => {
+              const ItemIcon = item.icon;
+              const isItemActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-current={isItemActive ? 'page' : undefined}
+                  onClick={() => setActiveTab(item.id)}
+                  className={`relative flex h-full min-w-0 flex-col items-center justify-center gap-0.5 px-1 transition-colors active:scale-[0.97] ${
+                    isItemActive ? 'text-[#0F766E]' : 'text-[#6B7280]'
+                  }`}
+                >
+                  {isItemActive && (
+                    <span
+                      className="absolute top-0 right-2.5 left-2.5 h-[2px] rounded-b-full bg-[#0F766E]"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <ItemIcon className="h-[19px] w-[19px] shrink-0" />
+                  <span className="truncate text-[10px] font-semibold">{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </nav>
 
       {/* Receipt Print Modal */}

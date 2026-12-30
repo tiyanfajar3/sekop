@@ -42,6 +42,7 @@ import {
   UserProfile,
   WalletItem,
   WalletTransaction,
+  WalletWithdrawRequest,
 } from '../types';
 import {
   formatDateOnly,
@@ -87,6 +88,9 @@ interface OwnerDashboardViewProps {
   onRejectDeleteRequest: (req: ApprovalRequest, ownerNote: string) => Promise<void>;
   onApproveEditRequest: (req: ApprovalRequest, ownerNote: string) => Promise<void>;
   onRejectEditRequest: (req: ApprovalRequest, ownerNote: string) => Promise<void>;
+  withdrawRequests: WalletWithdrawRequest[];
+  onApproveWithdrawRequest: (req: WalletWithdrawRequest, ownerNote: string) => Promise<void>;
+  onRejectWithdrawRequest: (req: WalletWithdrawRequest, ownerNote: string) => Promise<void>;
 }
 
 const PERIOD_OPTIONS: { id: DashboardPeriod; label: string }[] = [
@@ -363,6 +367,9 @@ export function OwnerDashboardView({
   onRejectDeleteRequest,
   onApproveEditRequest,
   onRejectEditRequest,
+  withdrawRequests,
+  onApproveWithdrawRequest,
+  onRejectWithdrawRequest,
 }: OwnerDashboardViewProps) {
   const now = useMemo(() => new Date(), []);
   const todayKey = useMemo(() => getLocalDateKey(now), [now]);
@@ -854,16 +861,19 @@ export function OwnerDashboardView({
         </div>
       </section>
 
-      {/* Pusat Notifikasi & Persetujuan Pending (Absen Selfie & Hapus Struk) */}
+      {/* Pusat Notifikasi & Persetujuan Pending (Tarik Saldo, Edit/Hapus Struk & Absen Selfie) */}
       <OwnerApprovalCenter
         userProfile={userProfile}
         attendanceSubmissions={attendanceSubmissions}
         approvalRequests={approvalRequests}
+        withdrawRequests={withdrawRequests}
         onNavigate={onNavigate}
         onApproveDeleteRequest={onApproveDeleteRequest}
         onRejectDeleteRequest={onRejectDeleteRequest}
         onApproveEditRequest={onApproveEditRequest}
         onRejectEditRequest={onRejectEditRequest}
+        onApproveWithdrawRequest={onApproveWithdrawRequest}
+        onRejectWithdrawRequest={onRejectWithdrawRequest}
       />
 
       {/* 4 Main KPI Cards */}

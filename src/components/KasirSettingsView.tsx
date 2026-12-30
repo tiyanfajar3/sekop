@@ -7,6 +7,7 @@ import {
   Eye,
   EyeOff,
   KeyRound,
+  Landmark,
   Link2,
   Loader2,
   Plus,
@@ -15,7 +16,7 @@ import {
   User,
   ZoomIn,
 } from 'lucide-react';
-import { SocialLinkItem, SocialPlatform, UserProfile } from '../types';
+import { BankInfo, SocialLinkItem, SocialPlatform, UserProfile } from '../types';
 import {
   compressAvatarFileToDataUrl,
   estimateDataUrlSizeBytes,
@@ -27,10 +28,23 @@ import { ProfilePhotoLightbox } from './ProfilePhotoLightbox';
 interface KasirSettingsViewProps {
   userProfile: UserProfile | null;
   onUpdateProfile: (payload: SelfProfileUpdatePayload) => Promise<void>;
+  onUpdateBankInfo?: (bankInfo: BankInfo) => Promise<void>;
   onChangePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   expectedRole?: 'kasir' | 'owner';
   embedded?: boolean;
 }
+
+const BANK_OPTIONS = [
+  'BCA',
+  'BRI',
+  'BNI',
+  'Mandiri',
+  'SeaBank',
+  'DANA',
+  'OVO',
+  'GoPay',
+  'Lainnya',
+] as const;
 
 const SOCIAL_PLATFORMS: SocialPlatform[] = [
   'Instagram',
@@ -96,6 +110,7 @@ function getInitials(name: string): string {
 export function KasirSettingsView({
   userProfile,
   onUpdateProfile,
+  onUpdateBankInfo,
   onChangePassword,
   expectedRole = 'kasir',
   embedded = false,
@@ -144,6 +159,39 @@ export function KasirSettingsView({
   const [savingPassword, setSavingPassword] = useState(false);
   const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
   const [passwordError, setPasswordError] = useState<string | null>(null);
+
+  // Bank info form state (Kasir only)
+  const savedBankKey = JSON.stringify(userProfile?.bankInfo ?? null);
+  const initialBankName = userProfile?.bankInfo?.bankName ?? '';
+  const isPresetBank = (nameVal: string) =>
+    BANK_OPTIONS.includes(nameVal as (typeof BANK_OPTIONS)[number]) &&
+    nameVal !== 'Lainnya';
+
+  const [bankSelect, setBankSelect] = useState<string>(() =>
+    !initialBankName ? '' : isPresetBank(initialBankName) ? initialBankName : 'Lainnya'
+  );
+  const [customBankName, setCustomBankName] = useState<string>(() =>
+    !initialBankName || isPresetBank(initialBankName) ? '' : initialBankName
+  );
+  const [accountNumber, setAccountNumber] = useState<string>(
+    userProfile?.bankInfo?.accountNumber ?? ''
+  );
+  const [accountHolder, setAccountHolder] = useState<string>(
+    userProfile?.bankInfo?.accountHolder ?? ''
+  );
+  const [savingBank, setSavingBank] = useState(false);
+  const [bankSuccess, setBankSuccess] = useState<string | null>(null);
+  const [bankError, setBankError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!userProfile) return;
+    const bName = userProfile.bankInfo?.bankName ?? '';
+    setBankSelect(!bName ? '' : isPresetBank(bName) ? bName : 'Lainnya');
+    setCustomBankName(!bName || isPresetBank(bName) ? '' : bName);
+    setAccountNumber(userProfile.bankInfo?.accountNumber ?? '');
+    setAccountHolder(userProfile.bankInfo?.accountHolder ?? '');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userProfile?.uid, savedBankKey]);
 
   if (!userProfile || !userProfile.isActive || userProfile.role !== expectedRole) {
     return (
@@ -275,6 +323,47 @@ export function KasirSettingsView({
       );
     } finally {
       setSavingPassword(false);
+    }
+  };
+
+  const handleSaveBankInfo = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!onUpdateBankInfo) return;
+    setBankError(null);
+    setBankSuccess(null);
+
+    const resolvedBankName =
+      bankSelect === 'Lainnya' ? customBankName.trim() : bankSelect.trim();
+    const cleanAccountNumber = accountNumber.trim();
+    const cleanAccountHolder = accountHolder.trim();
+
+    if (!resolvedBankName) {
+      setBankError('Pilih Nama Bank / E-Wallet terlebih dahulu.');
+      return;
+    }
+    if (!cleanAccountNumber) {
+      setBankError('Nomor Rekening / No. HP wajib diisi.');
+      return;
+    }
+    if (!cleanAccountHolder) {
+      setBankError('Atas Nama Pemilik Rekening wajib diisi.');
+      return;
+    }
+
+    setSavingBank(true);
+    try {
+      await onUpdateBankInfo({
+        bankName: resolvedBankName,
+        accountNumber: cleanAccountNumber,
+        accountHolder: cleanAccountHolder,
+      });
+      setBankSuccess('Rekening pencairan berhasil disimpan dan siap dipakai untuk pengajuan Transfer.');
+    } catch (error) {
+      setBankError(
+        error instanceof Error ? error.message : 'Gagal menyimpan data rekening.'
+      );
+    } finally {
+      setSavingBank(false);
     }
   };
 
@@ -629,6 +718,165 @@ export function KasirSettingsView({
           </div>
         </section>
       </form>
+
+      {/* Form 1b: Rekening Pencairan Gaji / Dompet (Khusus Kasir) */}
+      {!isOwnerMode && onUpdateBankInfo && (
+        <form
+          id="rekening-pencairan"
+          onSubmit={handleSaveBankInfo}
+          className="scroll-mt-20 rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-xs sm:p-6"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2">
+                <Landmark className="h-4.5 w-4.5 text-[#0F766E]" />
+                <h2 className="font-display text-lg font-bold text-[#111827]">
+                  Rekening Pencairan Gaji / Dompet
+                </h2>
+              </div>
+              <p className="mt-0.5 text-xs text-[#6B7280]">
+                Dipakai sebagai rekening tujuan saat Anda mengajukan tarik saldo dengan metode Transfer.
+              </p>
+            </div>
+            {userProfile.bankInfo?.bankName && userProfile.bankInfo?.accountNumber && (
+              <span className="inline-flex items-center gap-1 rounded-md border border-[#A7F3D0] bg-[#ECFDF5] px-2 py-0.5 text-[11px] font-semibold text-[#047857]">
+                <CheckCircle2 className="h-3 w-3" />
+                Tersimpan
+              </span>
+            )}
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <label className="block">
+              <span className="mb-1 block text-xs font-semibold text-[#374151]">
+                Nama Bank / E-Wallet
+              </span>
+              <select
+                value={bankSelect}
+                onChange={(e) => {
+                  setBankSelect(e.target.value);
+                  setBankSuccess(null);
+                  setBankError(null);
+                }}
+                className="min-h-[44px] w-full rounded-xl border border-[#E5E7EB] bg-white px-3.5 text-sm text-[#111827] focus:border-[#0F766E] focus:outline-none"
+              >
+                <option value="">-- Pilih Bank / E-Wallet --</option>
+                {BANK_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {bankSelect === 'Lainnya' ? (
+              <label className="block">
+                <span className="mb-1 block text-xs font-semibold text-[#374151]">
+                  Nama Bank / E-Wallet Lainnya
+                </span>
+                <input
+                  type="text"
+                  maxLength={60}
+                  value={customBankName}
+                  onChange={(e) => {
+                    setCustomBankName(e.target.value);
+                    setBankSuccess(null);
+                    setBankError(null);
+                  }}
+                  placeholder="Contoh: Bank Jago / ShopeePay"
+                  className="min-h-[44px] w-full rounded-xl border border-[#E5E7EB] bg-white px-3.5 text-sm text-[#111827] focus:border-[#0F766E] focus:outline-none"
+                />
+              </label>
+            ) : (
+              <label className="block">
+                <span className="mb-1 block text-xs font-semibold text-[#374151]">
+                  Nomor Rekening / No. HP
+                </span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={60}
+                  value={accountNumber}
+                  onChange={(e) => {
+                    setAccountNumber(e.target.value);
+                    setBankSuccess(null);
+                    setBankError(null);
+                  }}
+                  placeholder="Contoh: 1234567890 atau 0812xxxx"
+                  className="min-h-[44px] w-full rounded-xl border border-[#E5E7EB] bg-white px-3.5 font-mono text-sm text-[#111827] focus:border-[#0F766E] focus:outline-none"
+                />
+              </label>
+            )}
+
+            {bankSelect === 'Lainnya' && (
+              <label className="block">
+                <span className="mb-1 block text-xs font-semibold text-[#374151]">
+                  Nomor Rekening / No. HP
+                </span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={60}
+                  value={accountNumber}
+                  onChange={(e) => {
+                    setAccountNumber(e.target.value);
+                    setBankSuccess(null);
+                    setBankError(null);
+                  }}
+                  placeholder="Contoh: 1234567890 atau 0812xxxx"
+                  className="min-h-[44px] w-full rounded-xl border border-[#E5E7EB] bg-white px-3.5 font-mono text-sm text-[#111827] focus:border-[#0F766E] focus:outline-none"
+                />
+              </label>
+            )}
+
+            <label className={`block ${bankSelect === 'Lainnya' ? '' : 'sm:col-span-2'}`}>
+              <span className="mb-1 block text-xs font-semibold text-[#374151]">
+                Atas Nama Pemilik Rekening
+              </span>
+              <input
+                type="text"
+                maxLength={100}
+                value={accountHolder}
+                onChange={(e) => {
+                  setAccountHolder(e.target.value);
+                  setBankSuccess(null);
+                  setBankError(null);
+                }}
+                placeholder="Nama sesuai buku rekening / e-wallet"
+                className="min-h-[44px] w-full rounded-xl border border-[#E5E7EB] bg-white px-3.5 text-sm text-[#111827] focus:border-[#0F766E] focus:outline-none"
+              />
+            </label>
+          </div>
+
+          {bankError && (
+            <div className="mt-4 flex items-start gap-2 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2.5 text-xs font-medium text-[#B91C1C]">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{bankError}</span>
+            </div>
+          )}
+          {bankSuccess && (
+            <div className="mt-4 flex items-start gap-2 rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] px-3.5 py-2.5 text-xs font-medium text-[#065F46]">
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{bankSuccess}</span>
+            </div>
+          )}
+
+          <div className="mt-5 flex justify-end">
+            <button
+              type="submit"
+              disabled={savingBank}
+              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#0F766E] px-5 text-xs font-semibold text-white transition-all duration-150 hover:bg-[#115E59] active:scale-[0.98] disabled:opacity-60"
+            >
+              {savingBank ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Save className="h-4 w-4" />
+              )}
+              <span>Simpan Rekening</span>
+            </button>
+          </div>
+        </form>
+      )}
 
       {/* Form 2: Ganti Password Sendiri */}
       <form

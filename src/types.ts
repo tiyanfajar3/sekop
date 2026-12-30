@@ -55,6 +55,55 @@ export interface WalletTransaction {
   createdByName?: string;
 }
 
+export type CashierWalletMutationType = 'in' | 'out';
+
+export interface CashierWallet {
+  cashierUid: string;
+  cashierName: string;
+  balance: number;
+  totalEarned: number;
+  totalWithdrawn: number;
+  updatedAt: string;
+}
+
+export interface CashierWalletMutation {
+  id: string;
+  cashierUid: string;
+  cashierName: string;
+  type: CashierWalletMutationType;
+  amount: number;
+  note: string;
+  createdBy: string;
+  createdByUid?: string;
+  createdAt: string;
+}
+
+export interface BankInfo {
+  bankName: string;
+  accountNumber: string;
+  accountHolder: string;
+}
+
+export type WithdrawMethod = 'cash' | 'transfer';
+
+export type WithdrawRequestStatus = 'pending' | 'approved' | 'rejected';
+
+export interface WalletWithdrawRequest {
+  id: string;
+  cashierUid: string;
+  cashierName: string;
+  amount: number;
+  method: WithdrawMethod;
+  bankInfo?: BankInfo | null;
+  note: string;
+  status: WithdrawRequestStatus;
+  requestedAt: string;
+  ownerNote?: string;
+  reviewedAt?: string | null;
+  reviewedBy?: string | null;
+  reviewedByUid?: string | null;
+}
+
 export interface CategoryItem {
   id: string;
   name: string;
@@ -155,6 +204,7 @@ export interface UserProfile {
   resetRequestedBy?: string | null;
   resetCompletedAt?: string | null;
   lastSeenAnnouncementAt?: string | null;
+  bankInfo?: BankInfo | null;
 }
 
 export interface AppSettingsDoc {
@@ -444,6 +494,11 @@ export type AuditAction =
   | 'wallet_note.create'
   | 'wallet_note.update'
   | 'wallet_note.delete'
+  | 'cashier_wallet.in'
+  | 'cashier_wallet.out'
+  | 'wallet_withdraw.request'
+  | 'wallet_withdraw.approve'
+  | 'wallet_withdraw.reject'
   | 'owner_note.create'
   | 'owner_note.update'
   | 'owner_note.delete'

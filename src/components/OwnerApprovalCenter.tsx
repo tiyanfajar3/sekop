@@ -10,6 +10,7 @@ import {
   Loader2,
   Pencil,
   Trash2,
+  Wallet,
   X,
   XCircle,
 } from 'lucide-react';
@@ -18,6 +19,7 @@ import {
   ApprovalRequest,
   AttendanceSubmission,
   UserProfile,
+  WalletWithdrawRequest,
 } from '../types';
 import {
   formatDateOnly,
@@ -27,19 +29,28 @@ import {
   formatTimeOnly,
 } from '../utils/format';
 import { ConfirmDialog } from './ConfirmDialog';
+import { WithdrawApprovalCard } from './WithdrawApprovalCard';
 
 interface OwnerApprovalCenterProps {
   userProfile: UserProfile | null;
   attendanceSubmissions: AttendanceSubmission[];
   approvalRequests: ApprovalRequest[];
+  withdrawRequests: WalletWithdrawRequest[];
   onNavigate: (tab: AppTab) => void;
   onApproveDeleteRequest: (req: ApprovalRequest, ownerNote: string) => Promise<void>;
   onRejectDeleteRequest: (req: ApprovalRequest, ownerNote: string) => Promise<void>;
   onApproveEditRequest: (req: ApprovalRequest, ownerNote: string) => Promise<void>;
   onRejectEditRequest: (req: ApprovalRequest, ownerNote: string) => Promise<void>;
+  onApproveWithdrawRequest: (req: WalletWithdrawRequest, ownerNote: string) => Promise<void>;
+  onRejectWithdrawRequest: (req: WalletWithdrawRequest, ownerNote: string) => Promise<void>;
 }
 
-type ApprovalFilter = 'all' | 'edit_transaction' | 'delete_transaction' | 'attendance';
+type ApprovalFilter =
+  | 'all'
+  | 'wallet_withdraw'
+  | 'edit_transaction'
+  | 'delete_transaction'
+  | 'attendance';
 
 function formatItemsSummary(
   items: { qty: number; name: string }[] | undefined
@@ -52,11 +63,14 @@ export function OwnerApprovalCenter({
   userProfile,
   attendanceSubmissions,
   approvalRequests,
+  withdrawRequests,
   onNavigate,
   onApproveDeleteRequest,
   onRejectDeleteRequest,
   onApproveEditRequest,
   onRejectEditRequest,
+  onApproveWithdrawRequest,
+  onRejectWithdrawRequest,
 }: OwnerApprovalCenterProps) {
   const [filter, setFilter] = useState<ApprovalFilter>('all');
   const [ownerNotesMap, setOwnerNotesMap] = useState<Record<string, string>>({});
@@ -103,13 +117,23 @@ export function OwnerApprovalCenter({
     [approvalRequests]
   );
 
+  const pendingWithdrawRequests = useMemo(
+    () =>
+      withdrawRequests
+        .filter((r) => r.status === 'pending')
+        .sort((a, b) => (b.requestedAt || '').localeCompare(a.requestedAt || '')),
+    [withdrawRequests]
+  );
+
   // Strict UI isolation: never render for non-owner roles
   if (!isOwner) return null;
 
   const totalPending =
     pendingSubmissions.length +
     pendingEditRequests.length +
-    pendingDeleteRequests.length;
+    pendingDeleteRequests.length +
+    pendingWithdrawRequests.length;
+  const showWithdrawRequests = filter === 'all' || filter === 'wallet_withdraw';
   const showEditRequests = filter === 'all' || filter === 'edit_transaction';
   const showDeleteRequests = filter === 'all' || filter === 'delete_transaction';
   const showAttendance = filter === 'all' || filter === 'attendance';
@@ -233,7 +257,7 @@ export function OwnerApprovalCenter({
             </div>
             <p className="mt-0.5 text-xs text-[#6B7280]">
               {totalPending > 0
-                ? 'Tinjau pengajuan edit struk, hapus struk, dan absen selfie dari kasir.'
+                ? 'Tinjau pengajuan tarik saldo dompet, edit struk, hapus struk, dan absen selfie dari kasir.'
                 : 'Semua pengajuan sudah ditinjau.'}
             </p>
           </div>
@@ -312,6 +336,30 @@ export function OwnerApprovalCenter({
 
           <button
             type="button"
+            onClick={() => setFilter('wallet_withdraw')}
+            className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors ${
+              filter === 'wallet_withdraw'
+                ? 'bg-[#0F766E] text-white'
+                : 'border border-[#E5E7EB] bg-white text-[#4B5563] hover:bg-[#F0FDFA] hover:text-[#0F766E]'
+            }`}
+          >
+            <Wallet className="h-3.5 w-3.5" />
+            <span>Tarik Saldo</span>
+            <span
+              className={`rounded px-1.5 py-0.2 text-[10px] font-bold tabular-nums ${
+                filter === 'wallet_withdraw'
+                  ? 'bg-white/20 text-white'
+                  : pendingWithdrawRequests.length > 0
+                    ? 'bg-[#F0FDFA] text-[#0F766E]'
+                    : 'bg-[#F3F4F6] text-[#4B5563]'
+              }`}
+            >
+              {pendingWithdrawRequests.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setFilter('attendance')}
             className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors ${
               filter === 'attendance'
@@ -357,7 +405,7 @@ export function OwnerApprovalCenter({
       {/* Content */}
       {totalPending === 0 ? (
         <div className="flex items-center justify-between gap-3 px-4 py-3 text-xs text-[#6B7280] sm:px-5">
-          <span>Tidak ada pengajuan edit struk, hapus struk, atau absen selfie yang menunggu persetujuan.</span>
+          <span>Tidak ada pengajuan tarik saldo, edit struk, hapus struk, atau absen selfie yang menunggu persetujuan.</span>
           <span className="hidden shrink-0 font-semibold text-[#0F766E] sm:inline">
             Semua aman
           </span>
@@ -365,6 +413,11 @@ export function OwnerApprovalCenter({
       ) : (
         <div className="divide-y divide-[#F3F4F6]">
           {/* Empty filtered states */}
+          {filter === 'wallet_withdraw' && pendingWithdrawRequests.length === 0 && (
+            <div className="px-5 py-6 text-center text-xs text-[#6B7280]">
+              Tidak ada pengajuan tarik saldo pending saat ini.
+            </div>
+          )}
           {filter === 'edit_transaction' && pendingEditRequests.length === 0 && (
             <div className="px-5 py-6 text-center text-xs text-[#6B7280]">
               Tidak ada pengajuan edit struk pending saat ini.
@@ -380,6 +433,17 @@ export function OwnerApprovalCenter({
               Tidak ada pengajuan absen selfie pending saat ini.
             </div>
           )}
+
+          {/* Pending Cashier Wallet Withdraw Requests */}
+          {showWithdrawRequests &&
+            pendingWithdrawRequests.map((req) => (
+              <WithdrawApprovalCard
+                key={req.id}
+                request={req}
+                onApprove={onApproveWithdrawRequest}
+                onReject={onRejectWithdrawRequest}
+              />
+            ))}
 
           {/* Edit Transaction Approval Requests */}
           {showEditRequests &&
