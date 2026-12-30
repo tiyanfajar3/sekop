@@ -97,9 +97,9 @@ function ReceiptPaper({
     >
       {/* Brand header */}
       <div className="flex flex-col items-center text-center">
-        <SekopLogo className={isCompact ? 'h-10 w-10' : 'h-12 w-12'} />
+        <SekopLogo className={`receipt-logo ${isCompact ? 'h-10 w-10' : 'h-12 w-12'}`} />
         <div
-          className={`mt-2 font-display font-bold tracking-tight ${
+          className={`receipt-brand-title mt-2 font-display font-bold tracking-tight ${
             isPrintArea ? 'text-black' : 'text-[#111827]'
           } ${isCompact ? 'text-base' : 'text-lg'}`}
         >
@@ -139,7 +139,7 @@ function ReceiptPaper({
         </div>
         <div className="flex justify-between gap-2">
           <span className={`shrink-0 ${isPrintArea ? 'text-black' : 'text-[#4B5563]'}`}>a.n.</span>
-          <span className="max-w-[155px] truncate text-right font-bold">
+          <span className="max-w-[155px] break-words text-right font-bold">
             {transaction.customerName || 'Umum'}
           </span>
         </div>
@@ -147,7 +147,7 @@ function ReceiptPaper({
           <span className={`shrink-0 ${isPrintArea ? 'text-black' : 'text-[#4B5563]'}`}>
             Metode
           </span>
-          <span className="font-bold">
+          <span className="text-right font-bold">
             {formatPaymentMethodLong(transaction.paymentMethod)}
           </span>
         </div>
@@ -306,11 +306,14 @@ export function ReceiptModal({
   const [copied, setCopied] = useState(false);
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
   const [showPwaFallback, setShowPwaFallback] = useState(false);
+  const [isIphone56Print, setIsIphone56Print] = useState(false);
 
   const printRespondedRef = useRef(false);
+  const iphone56ActiveRef = useRef(false);
   const cleanupTimerRef = useRef<number | null>(null);
   const feedbackTimerRef = useRef<number | null>(null);
   const copiedTimerRef = useRef<number | null>(null);
+  const printContainerRef = useRef<HTMLDivElement | null>(null);
 
   const canShare =
     typeof navigator !== 'undefined' && typeof navigator.share === 'function';
@@ -357,17 +360,27 @@ export function ReceiptModal({
 
   useEffect(() => {
     const clearPrintMode = () => {
-      if (document.body.getAttribute('data-print-mode')?.startsWith('receipt-')) {
+      iphone56ActiveRef.current = false;
+      setIsIphone56Print(false);
+      document.body.classList.remove('print-mode-iphone-56');
+      printContainerRef.current?.classList.remove('print-mode-iphone-56');
+      const currentMode = document.body.getAttribute('data-print-mode');
+      if (currentMode?.startsWith('receipt-') || currentMode === 'iphone-56') {
         document.body.removeAttribute('data-print-mode');
       }
     };
     const handleBeforePrint = () => {
-      if (transaction) {
-        document.body.setAttribute(
-          'data-print-mode',
-          paperSize === '80mm' ? 'receipt-80' : 'receipt-58'
-        );
+      if (!transaction) return;
+      if (iphone56ActiveRef.current || document.body.classList.contains('print-mode-iphone-56')) {
+        document.body.classList.add('print-mode-iphone-56');
+        printContainerRef.current?.classList.add('print-mode-iphone-56');
+        document.body.setAttribute('data-print-mode', 'iphone-56');
+        return;
       }
+      document.body.setAttribute(
+        'data-print-mode',
+        paperSize === '80mm' ? 'receipt-80' : 'receipt-58'
+      );
     };
     const markPrintResponded = () => {
       printRespondedRef.current = true;
@@ -406,19 +419,44 @@ export function ReceiptModal({
 
   if (!transaction) return null;
 
-  const handlePrint = () => {
+  const triggerPrint = (modeVariant: 'thermal' | 'iphone-56') => {
     if (cleanupTimerRef.current !== null) {
       window.clearTimeout(cleanupTimerRef.current);
       cleanupTimerRef.current = null;
     }
 
-    document.body.setAttribute(
-      'data-print-mode',
-      paperSize === '80mm' ? 'receipt-80' : 'receipt-58'
-    );
+    const isIphoneMode = modeVariant === 'iphone-56';
+
+    const resetMode = () => {
+      iphone56ActiveRef.current = false;
+      setIsIphone56Print(false);
+      document.body.classList.remove('print-mode-iphone-56');
+      printContainerRef.current?.classList.remove('print-mode-iphone-56');
+      const currentMode = document.body.getAttribute('data-print-mode');
+      if (currentMode?.startsWith('receipt-') || currentMode === 'iphone-56') {
+        document.body.removeAttribute('data-print-mode');
+      }
+    };
+
+    if (isIphoneMode) {
+      iphone56ActiveRef.current = true;
+      setIsIphone56Print(true);
+      document.body.classList.add('print-mode-iphone-56');
+      printContainerRef.current?.classList.add('print-mode-iphone-56');
+      document.body.setAttribute('data-print-mode', 'iphone-56');
+    } else {
+      iphone56ActiveRef.current = false;
+      setIsIphone56Print(false);
+      document.body.classList.remove('print-mode-iphone-56');
+      printContainerRef.current?.classList.remove('print-mode-iphone-56');
+      document.body.setAttribute(
+        'data-print-mode',
+        paperSize === '80mm' ? 'receipt-80' : 'receipt-58'
+      );
+    }
 
     if (typeof window.print !== 'function') {
-      document.body.removeAttribute('data-print-mode');
+      resetMode();
       if (isStandalonePwa) {
         setShowPwaFallback(true);
       }
@@ -435,7 +473,7 @@ export function ReceiptModal({
       // Call synchronously inside click handler so iOS Safari preserves user gesture
       window.print();
     } catch {
-      document.body.removeAttribute('data-print-mode');
+      resetMode();
       if (isStandalonePwa) {
         setShowPwaFallback(true);
       }
@@ -447,8 +485,10 @@ export function ReceiptModal({
     }
 
     cleanupTimerRef.current = window.setTimeout(() => {
-      if (document.body.getAttribute('data-print-mode')?.startsWith('receipt-')) {
-        document.body.removeAttribute('data-print-mode');
+      if (!isIphoneMode) {
+        if (document.body.getAttribute('data-print-mode')?.startsWith('receipt-')) {
+          document.body.removeAttribute('data-print-mode');
+        }
       }
       if (isStandalonePwa && !printRespondedRef.current) {
         setShowPwaFallback(true);
@@ -456,6 +496,9 @@ export function ReceiptModal({
       cleanupTimerRef.current = null;
     }, 3000);
   };
+
+  const handlePrint = () => triggerPrint('thermal');
+  const handlePrintIphone56 = () => triggerPrint('iphone-56');
 
   const handleCopyText = async () => {
     const text = formatReceiptText(transaction);
@@ -651,31 +694,42 @@ export function ReceiptModal({
             )}
           </div>
 
-          {/* Primary action row */}
+          {/* Print action row */}
           <div className="grid grid-cols-2 gap-2.5">
             <button
               type="button"
               onClick={handlePrint}
-              className="flex min-h-[46px] items-center justify-center gap-2 rounded-lg border border-[#111827] bg-[#111827] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#1F2937] active:scale-[0.98]"
+              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-[#111827] bg-[#111827] px-3 text-xs font-semibold text-white transition-all duration-150 hover:bg-[#1F2937] active:scale-[0.98] sm:text-sm"
             >
-              <Printer className="h-4 w-4" />
+              <Printer className="h-4 w-4 shrink-0" />
               <span>Cetak {paperSize}</span>
             </button>
             <button
               type="button"
-              onClick={handlePrimaryClose}
-              className="flex min-h-[46px] items-center justify-center gap-2 rounded-lg bg-[#0F766E] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#115E59] active:scale-[0.98]"
+              onClick={handlePrintIphone56}
+              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-[#0F766E]/40 bg-[#F0FDFA] px-2.5 text-xs font-semibold text-[#0F766E] transition-all duration-150 hover:border-[#0F766E] hover:bg-[#CCFBF1]/70 active:scale-[0.98] sm:px-3"
+              title="Cetak ukuran 56mm di pojok kiri atas halaman A4 untuk dialog print iPhone"
             >
-              {mode === 'checkout' ? (
-                <>
-                  <RotateCcw className="h-4 w-4" />
-                  <span>Pesanan Baru</span>
-                </>
-              ) : (
-                <span>Tutup</span>
-              )}
+              <Printer className="h-4 w-4 shrink-0" />
+              <span>Cetak iPhone (56mm)</span>
             </button>
           </div>
+
+          {/* Primary close action */}
+          <button
+            type="button"
+            onClick={handlePrimaryClose}
+            className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#0F766E] px-4 text-sm font-semibold text-white transition-all duration-150 hover:bg-[#115E59] active:scale-[0.98]"
+          >
+            {mode === 'checkout' ? (
+              <>
+                <RotateCcw className="h-4 w-4" />
+                <span>Pesanan Baru</span>
+              </>
+            ) : (
+              <span>Tutup</span>
+            )}
+          </button>
         </div>
       </div>
       </div>
@@ -684,13 +738,14 @@ export function ReceiptModal({
       {typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="receipt-print-only"
+            ref={printContainerRef}
+            className={`receipt-print-only${isIphone56Print ? ' print-mode-iphone-56' : ''}`}
             data-paper-size={paperSize}
             aria-hidden="true"
           >
             <ReceiptPaper
               transaction={transaction}
-              paperSize={paperSize}
+              paperSize={isIphone56Print ? '58mm' : paperSize}
               totalItems={totalItems}
               isPrintArea
             />
