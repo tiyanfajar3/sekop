@@ -84,8 +84,19 @@ export function IntroGate({
   };
 
   return (
-    <div className="flex min-h-[100dvh] items-center justify-center bg-[#F7F8F7] bg-[radial-gradient(circle_at_15%_20%,rgba(15,118,110,0.065),transparent_48%),radial-gradient(circle_at_88%_82%,rgba(245,158,11,0.075),transparent_46%)] px-4 py-8 sm:px-6">
-      <div className="animate-sekop-page w-full max-w-[400px] rounded-2xl border border-[#E5E7EB]/90 bg-white/95 p-7 shadow-[0_20px_50px_-24px_rgba(15,118,110,0.16)] backdrop-blur-xs sm:p-9">
+    <div className="relative flex min-h-dvh w-full items-center justify-center overflow-x-hidden bg-[#F7F6F3] p-4 sm:p-6">
+      {/* Repeating geometric Sekop spade watermark */}
+      <div
+        className="sekop-login-watermark pointer-events-none fixed inset-0"
+        aria-hidden="true"
+      />
+      {/* Subtle warm white & emerald radial glow behind the login card for sharp contrast */}
+      <div
+        className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_50%_50%,rgba(255,255,255,0.76)_0%,rgba(240,253,250,0.32)_28%,transparent_58%),radial-gradient(circle_at_12%_18%,rgba(15,118,110,0.065),transparent_44%),radial-gradient(circle_at_88%_84%,rgba(200,78,10,0.075),transparent_44%)]"
+        aria-hidden="true"
+      />
+
+      <div className="animate-sekop-page relative z-10 w-full max-w-[400px] rounded-2xl border border-[#E5E7EB]/90 bg-white/95 p-7 shadow-[0_24px_60px_-24px_rgba(15,118,110,0.2)] backdrop-blur-xs sm:p-9">
         {/* Brand Header */}
         <div className="flex flex-col items-center text-center">
           <div className="inline-flex shrink-0 cursor-pointer rounded-2xl transition-transform duration-200 ease-out hover:scale-105 active:scale-95">
