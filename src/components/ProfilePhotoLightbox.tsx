@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { Download, ExternalLink, X } from 'lucide-react';
 import { estimateDataUrlSizeBytes, formatKilobytes } from '../utils/image';
+import { ModalPortal } from './ModalPortal';
 
 export interface ProfilePhotoLightboxProps {
   open: boolean;
@@ -60,9 +61,6 @@ export function ProfilePhotoLightbox({
 
   useEffect(() => {
     if (!open || !safeUrl) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         onClose();
@@ -70,7 +68,6 @@ export function ProfilePhotoLightbox({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => {
-      document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [open, safeUrl, onClose]);
@@ -86,13 +83,14 @@ export function ProfilePhotoLightbox({
       : 'border-[#5EEAD4]/40 bg-[#0F766E]/35 text-[#CCFBF1]';
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="profile-photo-lightbox-title"
-      className="no-print fixed inset-0 z-[70] flex flex-col bg-black/90 p-4 backdrop-blur-xs sm:p-6 print:hidden"
-      onClick={onClose}
-    >
+    <ModalPortal>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="profile-photo-lightbox-title"
+        className="no-print fixed inset-0 z-[1020] flex flex-col bg-black/90 p-3 pb-[max(12px,env(safe-area-inset-bottom))] backdrop-blur-[2px] sm:p-6 print:hidden"
+        onClick={onClose}
+      >
       {/* Top Bar */}
       <div
         className="mx-auto flex w-full max-w-4xl items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/10 px-4 py-3 text-white backdrop-blur-md"
@@ -169,6 +167,7 @@ export function ProfilePhotoLightbox({
       <p className="text-center text-[11px] font-medium text-white/60">
         Tekan <span className="rounded border border-white/20 bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-white/85">ESC</span> atau klik area gelap untuk menutup
       </p>
-    </div>
+      </div>
+    </ModalPortal>
   );
 }

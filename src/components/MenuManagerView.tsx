@@ -1,4 +1,5 @@
 import { useMemo, useState, FormEvent } from 'react';
+import { ModalPortal } from './ModalPortal';
 import {
   Plus,
   Search,
@@ -470,37 +471,39 @@ export function MenuManagerView({
 
       {/* Add / Edit Menu Modal */}
       {modalOpen && (
-        <div
-          className="animate-sekop-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="menu-form-title"
-          onClick={() => setModalOpen(false)}
-        >
+        <ModalPortal>
           <div
-            className="animate-sekop-modal w-full max-w-md rounded-2xl border border-[#E5E7EB] bg-white p-6 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
+            className="animate-sekop-backdrop no-print fixed inset-0 z-[999] flex items-end sm:items-center justify-center bg-black/50 p-2 sm:p-4 backdrop-blur-[2px] print:hidden"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="menu-form-title"
+            onClick={() => setModalOpen(false)}
           >
-            <div className="flex items-center justify-between gap-4">
-              <h2 id="menu-form-title" className="font-display text-lg font-bold text-[#111827]">
-                {editingItem ? 'Edit Menu' : 'Tambah Menu Baru'}
-              </h2>
-              <button
-                type="button"
-                onClick={() => setModalOpen(false)}
-                className="flex h-9 w-9 items-center justify-center rounded-lg text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#111827]"
-                aria-label="Tutup form"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSubmit} className="mt-5 space-y-4">
-              <div>
-                <label
-                  htmlFor="menu-name"
-                  className="mb-1.5 block text-xs font-semibold text-[#374151]"
+            <div
+              className="animate-sekop-modal flex max-h-[85dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex shrink-0 items-center justify-between gap-4 border-b border-[#E5E7EB] px-4 py-3.5 sm:px-6 sm:py-4">
+                <h2 id="menu-form-title" className="font-display text-lg font-bold text-[#111827]">
+                  {editingItem ? 'Edit Menu' : 'Tambah Menu Baru'}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setModalOpen(false)}
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#111827]"
+                  aria-label="Tutup form"
                 >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+                <div className="pos-scroll flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-6">
+                <div>
+                  <label
+                    htmlFor="menu-name"
+                    className="mb-1.5 block text-xs font-semibold text-[#374151]"
+                  >
                   Nama Menu
                 </label>
                 <input
@@ -604,8 +607,9 @@ export function MenuManagerView({
                   {formError}
                 </p>
               )}
+                </div>
 
-              <div className="flex items-center justify-end gap-2.5 pt-2">
+              <div className="flex shrink-0 items-center justify-end gap-2.5 border-t border-[#E5E7EB] bg-white px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] sm:px-6 sm:py-4">
                 <button
                   type="button"
                   onClick={() => setModalOpen(false)}
@@ -623,6 +627,7 @@ export function MenuManagerView({
             </form>
           </div>
         </div>
+        </ModalPortal>
       )}
 
       {/* Owner Category Manager Modal */}

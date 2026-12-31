@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { ModalPortal } from './ModalPortal';
 import {
   Search,
   X,
@@ -1046,20 +1047,22 @@ export function PosView({
 
       {/* Mobile Centered Pop-Up Checkout Modal */}
       {mobileCartOpen && (
-        <div
-          className="animate-sekop-backdrop no-print fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-xs lg:hidden"
-          onClick={() => setMobileCartOpen(false)}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Pesanan Saat Ini dan Pembayaran"
-        >
+        <ModalPortal>
           <div
-            className="animate-sekop-modal flex max-h-[85dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
+            className="animate-sekop-backdrop no-print fixed inset-0 z-[999] flex items-end sm:items-center justify-center bg-black/50 p-2 sm:p-4 backdrop-blur-[2px] lg:hidden print:hidden"
+            onClick={() => setMobileCartOpen(false)}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Pesanan Saat Ini dan Pembayaran"
           >
-            {orderPanelContent}
+            <div
+              className="animate-sekop-modal flex max-h-[85dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white shadow-xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {orderPanelContent}
+            </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
 
       {/* Clear Cart Confirmation */}

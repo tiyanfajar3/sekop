@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { Loader2, LogOut, X } from 'lucide-react';
+import { ModalPortal } from './ModalPortal';
 
 interface LogoutConfirmModalProps {
   open: boolean;
@@ -35,20 +36,21 @@ export function LogoutConfirmModal({
     userRole === 'owner' ? 'Owner' : userRole === 'kasir' ? 'Kasir' : userRole || null;
 
   return (
-    <div
-      className="animate-sekop-backdrop no-print fixed inset-0 z-[90] flex items-center justify-center bg-[#0F172A]/40 p-4 backdrop-blur-[2px] print:hidden"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="logout-confirm-title"
-      aria-describedby="logout-confirm-desc"
-      onClick={() => {
-        if (!loading) onCancel();
-      }}
-    >
+    <ModalPortal>
       <div
-        className="animate-sekop-modal relative w-full max-w-[380px] rounded-2xl border border-[#E5E7EB] bg-white p-6 shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
+        className="animate-sekop-backdrop no-print fixed inset-0 z-[1010] flex items-end sm:items-center justify-center bg-black/50 p-2 sm:p-4 backdrop-blur-[2px] print:hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="logout-confirm-title"
+        aria-describedby="logout-confirm-desc"
+        onClick={() => {
+          if (!loading) onCancel();
+        }}
       >
+        <div
+          className="animate-sekop-modal relative flex max-h-[85dvh] w-full max-w-[380px] flex-col overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white px-6 pt-6 pb-[max(20px,env(safe-area-inset-bottom))] shadow-xl sm:pb-6"
+          onClick={(e) => e.stopPropagation()}
+        >
         {/* Subtle close button */}
         <button
           type="button"
@@ -116,7 +118,8 @@ export function LogoutConfirmModal({
             )}
           </button>
         </div>
+        </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 }

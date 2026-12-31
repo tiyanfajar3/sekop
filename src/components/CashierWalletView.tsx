@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { ModalPortal } from './ModalPortal';
 import {
   Wallet,
   ArrowDownLeft,
@@ -535,15 +536,16 @@ export function CashierWalletView({
 
       {/* Modal Ajukan Ambil Saldo */}
       {modalOpen && (
+        <ModalPortal>
         <div
-          className="animate-sekop-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-xs"
+          className="animate-sekop-backdrop no-print fixed inset-0 z-[999] flex items-end sm:items-center justify-center bg-black/50 p-2 sm:p-4 backdrop-blur-[2px] print:hidden"
           role="dialog"
           aria-modal="true"
           aria-labelledby="withdraw-request-modal-title"
           onClick={closeModal}
         >
           <div
-            className="animate-sekop-modal flex max-h-[88dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
+            className="animate-sekop-modal flex max-h-[85dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white shadow-xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex shrink-0 items-center justify-between border-b border-[#E5E7EB] px-5 py-4">
@@ -752,7 +754,7 @@ export function CashierWalletView({
                 )}
               </div>
 
-              <div className="flex shrink-0 items-center justify-end gap-2.5 border-t border-[#E5E7EB] bg-white px-5 py-3.5">
+              <div className="flex shrink-0 items-center justify-end gap-2.5 border-t border-[#E5E7EB] bg-white px-5 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] sm:py-3.5">
                 <button
                   type="button"
                   onClick={closeModal}
@@ -777,6 +779,7 @@ export function CashierWalletView({
             </form>
           </div>
         </div>
+        </ModalPortal>
       )}
     </div>
   );

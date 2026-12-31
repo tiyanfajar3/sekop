@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useRef, useState } from 'react';
 import { AlertCircle, Eye, EyeOff, Loader2, Lock, LogOut, ShieldCheck } from 'lucide-react';
 import { UserProfile } from '../types';
 import { SekopLogo } from './SekopLogo';
+import { ModalPortal } from './ModalPortal';
 
 interface OwnerLockScreenProps {
   userProfile: UserProfile;
@@ -35,14 +36,9 @@ export function OwnerLockScreen({
     setAvatarBroken(false);
   }, [userProfile.photoUrl]);
 
-  // Prevent background scrolling and focus password input immediately
+  // Focus password input immediately (scroll lock handled by ModalPortal)
   useEffect(() => {
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
     inputRef.current?.focus();
-    return () => {
-      document.body.style.overflow = prevOverflow;
-    };
   }, []);
 
   const handleSubmit = async (e: FormEvent) => {
@@ -79,13 +75,14 @@ export function OwnerLockScreen({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-[#0F172A]/85 p-4 backdrop-blur-md"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="owner-lock-title"
-    >
-      <div className="w-full max-w-sm rounded-2xl border border-[#E5E7EB] bg-white p-6 shadow-2xl sm:p-7">
+    <ModalPortal>
+      <div
+        className="no-print fixed inset-0 z-[1050] flex items-center justify-center bg-[#0F172A]/85 p-2 sm:p-4 backdrop-blur-md print:hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="owner-lock-title"
+      >
+        <div className="pos-scroll max-h-[85dvh] w-full max-w-sm overflow-y-auto rounded-2xl border border-[#E5E7EB] bg-white px-6 pt-6 pb-[max(20px,env(safe-area-inset-bottom))] shadow-xl sm:p-7">
         {/* Brand + Lock badge */}
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -205,7 +202,8 @@ export function OwnerLockScreen({
             <span>Logout Penuh</span>
           </button>
         </div>
+        </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 }

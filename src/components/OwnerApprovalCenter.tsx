@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { ModalPortal } from './ModalPortal';
 import {
   AlertCircle,
   ArrowRight,
@@ -893,18 +894,19 @@ export function OwnerApprovalCenter({
 
       {/* Quick Selfie Lightbox */}
       {previewSelfie && (
+        <ModalPortal>
         <div
-          className="animate-sekop-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+          className="animate-sekop-backdrop no-print fixed inset-0 z-[1020] flex items-end sm:items-center justify-center bg-black/80 p-2 sm:p-4 backdrop-blur-[2px] print:hidden"
           role="dialog"
           aria-modal="true"
           aria-label={`Foto selfie absen ${previewSelfie.employeeName}`}
           onClick={() => setPreviewSelfie(null)}
         >
           <div
-            className="animate-sekop-modal relative flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-[#111827] shadow-2xl"
+            className="animate-sekop-modal relative flex max-h-[85dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-[#111827] shadow-xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3 text-white">
+            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 px-4 py-3 text-white">
               <div className="min-w-0">
                 <p className="truncate text-sm font-bold">{previewSelfie.employeeName}</p>
                 <p className="text-[11px] text-white/70 tabular-nums">
@@ -921,15 +923,16 @@ export function OwnerApprovalCenter({
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="flex items-center justify-center bg-black p-3">
+            <div className="flex flex-1 items-center justify-center overflow-y-auto bg-black p-3 pb-[max(12px,env(safe-area-inset-bottom))] sm:p-3">
               <img
                 src={previewSelfie.selfieUrl}
                 alt={`Selfie absen ${previewSelfie.employeeName}`}
-                className="max-h-[72vh] w-full rounded-lg object-contain"
+                className="max-h-[70dvh] w-full rounded-lg object-contain"
               />
             </div>
           </div>
         </div>
+        </ModalPortal>
       )}
     </section>
   );

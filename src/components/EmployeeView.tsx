@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, FormEvent } from 'react';
+import { ModalPortal } from './ModalPortal';
 import {
   Users,
   Settings2,
@@ -1219,40 +1220,42 @@ export function EmployeeView({
 
       {/* Modal: Kelola Karyawan & Pengaturan Upah Default */}
       {manageModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="emp-manage-title"
-          onClick={() => setManageModalOpen(false)}
-        >
+        <ModalPortal>
           <div
-            className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-[#E5E7EB] bg-white p-6 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
+            className="no-print fixed inset-0 z-[999] flex items-end justify-center bg-black/50 p-2 backdrop-blur-[2px] sm:items-center sm:p-4 print:hidden"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="emp-manage-title"
+            onClick={() => setManageModalOpen(false)}
           >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2
-                  id="emp-manage-title"
-                  className="font-display text-lg font-bold text-[#111827]"
+            <div
+              className="flex max-h-[85dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[#E5E7EB] px-5 py-4">
+                <div>
+                  <h2
+                    id="emp-manage-title"
+                    className="font-display text-lg font-bold text-[#111827]"
+                  >
+                    Kelola Karyawan &amp; Pengaturan Upah Default
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[#6B7280]">
+                    Perubahan nominal default berlaku otomatis untuk input absensi &quot;Hadir&quot; berikutnya.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setManageModalOpen(false)}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#6B7280] hover:bg-[#F3F4F6]"
+                  aria-label="Tutup"
                 >
-                  Kelola Karyawan &amp; Pengaturan Upah Default
-                </h2>
-                <p className="mt-0.5 text-xs text-[#6B7280]">
-                  Perubahan nominal default berlaku otomatis untuk input absensi &quot;Hadir&quot; berikutnya.
-                </p>
+                  <X className="h-4 w-4" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setManageModalOpen(false)}
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-[#6B7280] hover:bg-[#F3F4F6]"
-                aria-label="Tutup"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
 
-            {/* Default Wage Settings */}
+              <div className="pos-scroll flex-1 overflow-y-auto px-5 py-4">
+              {/* Default Wage Settings */}
             <form
               onSubmit={handleSaveDefaultWages}
               className="mt-5 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-4"
@@ -1593,8 +1596,20 @@ export function EmployeeView({
                 </div>
               </div>
             )}
+              </div>
+
+              <div className="flex shrink-0 items-center justify-end border-t border-[#E5E7EB] bg-white px-5 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
+                <button
+                  type="button"
+                  onClick={() => setManageModalOpen(false)}
+                  className="min-h-[40px] rounded-xl border border-[#D1D5DB] bg-white px-5 text-xs font-semibold text-[#111827] hover:bg-[#F3F4F6]"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
 
       {/* Confirm Delete Employee */}

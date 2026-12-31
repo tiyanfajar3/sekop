@@ -14,6 +14,7 @@ import { ThermalPaperSize, Transaction } from '../types';
 import { formatDateTime, formatPaymentMethodLong, formatRupiah } from '../utils/format';
 import { formatReceiptText } from '../utils/receiptText';
 import { SekopLogo } from './SekopLogo';
+import { ModalPortal } from './ModalPortal';
 
 interface ReceiptModalProps {
   transaction: Transaction | null;
@@ -556,21 +557,22 @@ export function ReceiptModal({
 
   return (
     <>
-      <div
-        id="sekop-receipt-modal-root"
-        className="animate-sekop-backdrop no-print fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 print:hidden"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="receipt-modal-title"
-        onClick={handlePrimaryClose}
-      >
-      <div
-        id="sekop-receipt-modal-panel"
-        className="animate-sekop-modal flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Modal header */}
-        <div className="no-print flex items-center justify-between border-b border-[#E5E7EB] px-5 py-3.5 print:hidden">
+      <ModalPortal>
+        <div
+          id="sekop-receipt-modal-root"
+          className="animate-sekop-backdrop no-print fixed inset-0 z-[999] flex items-end justify-center bg-black/50 p-2 backdrop-blur-[2px] sm:items-center sm:p-4 print:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="receipt-modal-title"
+          onClick={handlePrimaryClose}
+        >
+        <div
+          id="sekop-receipt-modal-panel"
+          className="animate-sekop-modal flex max-h-[85dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-xl"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {/* Modal header */}
+          <div className="no-print flex shrink-0 items-center justify-between border-b border-[#E5E7EB] px-5 py-3.5 print:hidden">
           <h2 id="receipt-modal-title" className="font-display text-base font-semibold text-[#111827]">
             {mode === 'checkout' ? 'Transaksi Berhasil' : 'Cetak Ulang Struk'}
           </h2>
@@ -585,7 +587,7 @@ export function ReceiptModal({
         </div>
 
         {/* Thermal Paper Size Selector */}
-        <div className="no-print flex items-center justify-between gap-3 border-b border-[#E5E7EB] bg-[#F9FAFB] px-5 py-2.5 print:hidden">
+        <div className="no-print flex shrink-0 items-center justify-between gap-3 border-b border-[#E5E7EB] bg-[#F9FAFB] px-5 py-2.5 print:hidden">
           <span className="text-xs font-semibold text-[#4B5563]">Ukuran Kertas Termal</span>
           <div
             className="inline-flex items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white p-0.5"
@@ -617,7 +619,7 @@ export function ReceiptModal({
         {/* Scrollable receipt preview area */}
         <div
           id="sekop-receipt-scroll-wrap"
-          className="pos-scroll overflow-y-auto bg-[#F6F7F8] p-5"
+          className="pos-scroll flex-1 overflow-y-auto bg-[#F6F7F8] p-5"
         >
           <ReceiptPaper
             transaction={transaction}
@@ -627,7 +629,7 @@ export function ReceiptModal({
         </div>
 
         {/* Footer actions */}
-        <div className="no-print space-y-2.5 border-t border-[#E5E7EB] bg-white p-4 print:hidden">
+        <div className="no-print shrink-0 space-y-2.5 border-t border-[#E5E7EB] bg-white px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] print:hidden">
           {feedback && (
             <div
               role="status"
@@ -731,8 +733,9 @@ export function ReceiptModal({
             )}
           </button>
         </div>
-      </div>
-      </div>
+        </div>
+        </div>
+      </ModalPortal>
 
       {/* Dedicated thermal receipt print container mounted directly in document.body */}
       {typeof document !== 'undefined' &&

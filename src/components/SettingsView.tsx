@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { ModalPortal } from './ModalPortal';
 import {
   AlertCircle,
   CheckCircle2,
@@ -980,44 +981,44 @@ export function SettingsView({
 
       {/* Modal Tambah/Edit Catatan Kasir */}
       {noteModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
-          role="dialog"
-          aria-modal="true"
-          onClick={() => !noteSaving && setNoteModalOpen(false)}
-        >
-          <form
-            onSubmit={handleSaveNote}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-xl sm:p-6"
+        <ModalPortal>
+          <div
+            className="no-print fixed inset-0 z-[999] flex items-end justify-center bg-black/50 p-2 backdrop-blur-[2px] sm:items-center sm:p-4 print:hidden"
+            role="dialog"
+            aria-modal="true"
+            onClick={() => !noteSaving && setNoteModalOpen(false)}
           >
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <h3 className="font-display text-lg font-bold text-[#111827]">
-                  {editingNote ? 'Edit Catatan Kasir' : 'Tambah Catatan Kasir'}
-                </h3>
-                <p className="mt-0.5 text-xs text-[#6B7280]">
-                  Catatan aktif akan muncul langsung di halaman Kasir sesuai target penerima.
-                </p>
+            <form
+              onSubmit={handleSaveNote}
+              onClick={(e) => e.stopPropagation()}
+              className="flex max-h-[85dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-xl"
+            >
+              <div className="flex shrink-0 items-start justify-between gap-4 border-b border-[#E5E7EB] px-5 py-4">
+                <div>
+                  <h3 className="font-display text-lg font-bold text-[#111827]">
+                    {editingNote ? 'Edit Catatan Kasir' : 'Tambah Catatan Kasir'}
+                  </h3>
+                  <p className="mt-0.5 text-xs text-[#6B7280]">
+                    Catatan aktif akan muncul langsung di halaman Kasir sesuai target penerima.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={noteSaving}
+                  onClick={() => setNoteModalOpen(false)}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#6B7280] hover:bg-[#F3F4F6]"
+                  aria-label="Tutup modal"
+                >
+                  <X className="h-4 w-4" />
+                </button>
               </div>
-              <button
-                type="button"
-                disabled={noteSaving}
-                onClick={() => setNoteModalOpen(false)}
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-[#6B7280] hover:bg-[#F3F4F6]"
-                aria-label="Tutup modal"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
 
-            {noteFormError && (
-              <div className="mt-3 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs font-medium text-[#B91C1C]">
-                {noteFormError}
-              </div>
-            )}
-
-            <div className="mt-4 space-y-3.5">
+              <div className="pos-scroll flex-1 space-y-3.5 overflow-y-auto px-5 py-4">
+                {noteFormError && (
+                  <div className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs font-medium text-[#B91C1C]">
+                    {noteFormError}
+                  </div>
+                )}
               <label className="block">
                 <span className="mb-1 block text-xs font-semibold text-[#374151]">
                   Judul Catatan
@@ -1121,7 +1122,7 @@ export function SettingsView({
               </label>
             </div>
 
-            <div className="mt-5 flex items-center justify-end gap-2.5">
+            <div className="flex shrink-0 items-center justify-end gap-2.5 border-t border-[#E5E7EB] bg-white px-5 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
               <button
                 type="button"
                 disabled={noteSaving}
@@ -1139,8 +1140,9 @@ export function SettingsView({
                 <span>{editingNote ? 'Simpan Perubahan' : 'Simpan Catatan'}</span>
               </button>
             </div>
-          </form>
-        </div>
+            </form>
+          </div>
+        </ModalPortal>
       )}
 
       {/* SECTION 4: Keamanan (Auto Lock Screen Khusus Owner) */}

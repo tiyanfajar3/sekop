@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { ModalPortal } from './ModalPortal';
 import {
   AlertCircle,
   AlertTriangle,
@@ -1203,48 +1204,50 @@ export function StockOpnameView({
 
       {/* ---------- ADD / EDIT STOCK ITEM MODAL ---------- */}
       {itemModalOpen && (
-        <div
-          className="animate-sekop-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="stock-item-modal-title"
-          onClick={() => {
-            if (!savingItem) setItemModalOpen(false);
-          }}
-        >
+        <ModalPortal>
           <div
-            className="animate-sekop-modal w-full max-w-md rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-2xl sm:p-6"
-            onClick={(e) => e.stopPropagation()}
+            className="animate-sekop-backdrop no-print fixed inset-0 z-[999] flex items-end sm:items-center justify-center bg-black/50 p-2 sm:p-4 backdrop-blur-[2px] print:hidden"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="stock-item-modal-title"
+            onClick={() => {
+              if (!savingItem) setItemModalOpen(false);
+            }}
           >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2
-                  id="stock-item-modal-title"
-                  className="font-display text-lg font-bold text-[#111827]"
+            <div
+              className="animate-sekop-modal flex max-h-[85dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[#E5E7EB] px-4 py-3.5 sm:px-6 sm:py-4">
+                <div>
+                  <h2
+                    id="stock-item-modal-title"
+                    className="font-display text-lg font-bold text-[#111827]"
+                  >
+                    {editingItem ? 'Edit Item Stok' : 'Tambah Item Stok'}
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[#6B7280]">
+                    Tidak mengubah harga katalog menu di tab Menu.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={savingItem}
+                  onClick={() => setItemModalOpen(false)}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#6B7280] hover:bg-[#F3F4F6]"
+                  aria-label="Tutup modal item stok"
                 >
-                  {editingItem ? 'Edit Item Stok' : 'Tambah Item Stok'}
-                </h2>
-                <p className="mt-0.5 text-xs text-[#6B7280]">
-                  Tidak mengubah harga katalog menu di tab Menu.
-                </p>
+                  <X className="h-4 w-4" />
+                </button>
               </div>
-              <button
-                type="button"
-                disabled={savingItem}
-                onClick={() => setItemModalOpen(false)}
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-[#6B7280] hover:bg-[#F3F4F6]"
-                aria-label="Tutup modal item stok"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
 
-            <form onSubmit={(e) => void handleSaveItem(e)} className="mt-4 space-y-3.5">
-              <div>
-                <label
-                  htmlFor="stock-name"
-                  className="mb-1 block text-xs font-semibold text-[#374151]"
-                >
+              <form onSubmit={(e) => void handleSaveItem(e)} className="flex min-h-0 flex-1 flex-col">
+                <div className="pos-scroll flex-1 space-y-3.5 overflow-y-auto px-4 py-4 sm:px-6">
+                <div>
+                  <label
+                    htmlFor="stock-name"
+                    className="mb-1 block text-xs font-semibold text-[#374151]"
+                  >
                   Nama Item Stok <span className="text-[#B91C1C]">*</span>
                 </label>
                 <input
@@ -1379,8 +1382,9 @@ export function StockOpnameView({
                   <span>{formError}</span>
                 </div>
               )}
+                </div>
 
-              <div className="flex gap-2.5 pt-2">
+              <div className="flex shrink-0 gap-2.5 border-t border-[#E5E7EB] bg-white px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] sm:px-6 sm:py-4">
                 <button
                   type="button"
                   disabled={savingItem}
@@ -1401,6 +1405,7 @@ export function StockOpnameView({
             </form>
           </div>
         </div>
+        </ModalPortal>
       )}
 
       {/* Confirm Save Opname */}

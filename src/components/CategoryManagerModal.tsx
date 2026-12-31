@@ -12,6 +12,7 @@ import {
 import { CategoryItem, MenuItem } from '../types';
 import { CATEGORY_COLOR_PRESETS } from '../data/seed';
 import { generateId } from '../utils/format';
+import { ModalPortal } from './ModalPortal';
 
 interface CategoryManagerModalProps {
   open: boolean;
@@ -164,19 +165,20 @@ export function CategoryManagerModal({
   };
 
   return (
-    <div
-      className="animate-sekop-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="category-manager-title"
-      onClick={onClose}
-    >
+    <ModalPortal>
       <div
-        className="animate-sekop-modal flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
+        className="animate-sekop-backdrop no-print fixed inset-0 z-[999] flex items-end sm:items-center justify-center bg-black/50 p-2 sm:p-4 backdrop-blur-[2px] print:hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="category-manager-title"
+        onClick={onClose}
       >
-        {/* Header */}
-        <div className="flex items-start justify-between gap-4 border-b border-[#E5E7EB] px-5 py-4 sm:px-6">
+        <div
+          className="animate-sekop-modal flex max-h-[85dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-xl"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {/* Header */}
+          <div className="flex shrink-0 items-start justify-between gap-4 border-b border-[#E5E7EB] px-4 py-3.5 sm:px-6 sm:py-4">
           <div>
             <h2 id="category-manager-title" className="font-display text-lg font-bold text-[#111827]">
               Kelola Kategori Menu
@@ -473,7 +475,7 @@ export function CategoryManagerModal({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-end border-t border-[#E5E7EB] bg-white px-5 py-3.5 sm:px-6">
+        <div className="flex shrink-0 items-center justify-end border-t border-[#E5E7EB] bg-white px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] sm:px-6 sm:py-3.5">
           <button
             type="button"
             onClick={onClose}
@@ -484,5 +486,6 @@ export function CategoryManagerModal({
         </div>
       </div>
     </div>
+    </ModalPortal>
   );
 }

@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { ModalPortal } from './ModalPortal';
 import {
   AlertCircle,
   Banknote,
@@ -572,48 +573,50 @@ export function EditTransactionModal({
       : null;
 
   return (
-    <div
-      className="animate-sekop-backdrop no-print fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="edit-transaction-modal-title"
-      onClick={() => {
-        if (!saving) onClose();
-      }}
-    >
+    <ModalPortal>
       <div
-        className="animate-sekop-modal flex max-h-[92vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
+        className="animate-sekop-backdrop no-print fixed inset-0 z-[999] flex items-end justify-center bg-black/50 p-2 backdrop-blur-[2px] sm:items-center sm:p-4 print:hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="edit-transaction-modal-title"
+        onClick={() => {
+          if (!saving) onClose();
+        }}
       >
-        {/* Header */}
-        <div className="flex items-start justify-between gap-3 border-b border-[#E5E7EB] px-5 py-4">
-          <div className="min-w-0">
-            <h2
-              id="edit-transaction-modal-title"
-              className="font-display text-lg font-bold text-[#111827]"
-            >
-              Edit Struk / Transaksi
-            </h2>
-            <p className="mt-0.5 text-xs text-[#6B7280]">
-              Khusus Owner · Perubahan harga manual hanya berlaku di struk ini &amp; tidak mengubah master menu katalog
-            </p>
-          </div>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={onClose}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#6B7280] hover:bg-[#F3F4F6] disabled:opacity-50"
-            aria-label="Tutup modal edit transaksi"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        {/* Form Body */}
-        <form
-          onSubmit={(e) => void handleSubmit(e)}
-          className="pos-scroll flex-1 space-y-4 overflow-y-auto px-5 py-4"
+        <div
+          className="animate-sekop-modal flex max-h-[85dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-xl"
+          onClick={(e) => e.stopPropagation()}
         >
+          {/* Header */}
+          <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[#E5E7EB] px-5 py-4">
+            <div className="min-w-0">
+              <h2
+                id="edit-transaction-modal-title"
+                className="font-display text-lg font-bold text-[#111827]"
+              >
+                Edit Struk / Transaksi
+              </h2>
+              <p className="mt-0.5 text-xs text-[#6B7280]">
+                Khusus Owner · Perubahan harga manual hanya berlaku di struk ini &amp; tidak mengubah master menu katalog
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={onClose}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#6B7280] hover:bg-[#F3F4F6] disabled:opacity-50"
+              aria-label="Tutup modal edit transaksi"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          {/* Form Body + Sticky Footer */}
+          <form
+            onSubmit={(e) => void handleSubmit(e)}
+            className="flex min-h-0 flex-1 flex-col"
+          >
+          <div className="pos-scroll flex-1 space-y-4 overflow-y-auto px-5 py-4">
           {/* Read-only Receipt Number & Audit info */}
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] px-3.5 py-2.5">
             <div>
@@ -1227,8 +1230,9 @@ export function EditTransactionModal({
               <span>{error}</span>
             </div>
           )}
+          </div>
 
-          <div className="flex gap-2.5 pt-2">
+          <div className="flex shrink-0 gap-2.5 border-t border-[#E5E7EB] bg-white px-5 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
             <button
               type="button"
               disabled={saving}
@@ -1246,8 +1250,9 @@ export function EditTransactionModal({
               <span>{saving ? 'Menyimpan...' : 'Simpan Perubahan'}</span>
             </button>
           </div>
-        </form>
+          </form>
+        </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 }

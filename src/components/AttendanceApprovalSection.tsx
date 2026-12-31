@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { ModalPortal } from './ModalPortal';
 import {
   Check,
   X,
@@ -512,86 +513,90 @@ export function AttendanceApprovalSection({
 
       {/* Selfie Preview Lightbox */}
       {lightboxSub && (
-        <div
-          className="animate-sekop-backdrop no-print fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 print:hidden"
-          role="dialog"
-          aria-modal="true"
-          onClick={() => setLightboxSub(null)}
-        >
+        <ModalPortal>
           <div
-            className="animate-sekop-modal w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
+            className="animate-sekop-backdrop no-print fixed inset-0 z-[1020] flex items-center justify-center bg-black/75 p-2 backdrop-blur-[2px] sm:p-4 print:hidden"
+            role="dialog"
+            aria-modal="true"
+            onClick={() => setLightboxSub(null)}
           >
-            <div className="flex items-center justify-between border-b border-[#E5E7EB] px-4 py-3">
-              <div>
-                <h3 className="text-sm font-bold text-[#111827]">
-                  {lightboxSub.employeeName}
-                </h3>
-                <p className="text-[11px] text-[#6B7280]">
-                  {formatDateTime(lightboxSub.submittedAt)}
-                </p>
+            <div
+              className="animate-sekop-modal flex max-h-[85dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white shadow-xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex shrink-0 items-center justify-between border-b border-[#E5E7EB] px-4 py-3">
+                <div>
+                  <h3 className="text-sm font-bold text-[#111827]">
+                    {lightboxSub.employeeName}
+                  </h3>
+                  <p className="text-[11px] text-[#6B7280]">
+                    {formatDateTime(lightboxSub.submittedAt)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLightboxSub(null)}
+                  className="flex h-8 w-8 items-center justify-center rounded-lg text-[#6B7280] hover:bg-[#F3F4F6]"
+                  aria-label="Tutup preview"
+                >
+                  <X className="h-4 w-4" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setLightboxSub(null)}
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-[#6B7280] hover:bg-[#F3F4F6]"
-                aria-label="Tutup preview"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="bg-[#111827]">
-              <img
-                src={lightboxSub.selfieUrl}
-                alt={`Selfie ${lightboxSub.employeeName}`}
-                className="max-h-[70vh] w-full object-contain"
-              />
-            </div>
-            {lightboxSub.employeeNote && (
-              <div className="border-t border-[#E5E7EB] px-4 py-2.5 text-xs text-[#374151]">
-                <span className="font-semibold">Catatan:</span> {lightboxSub.employeeNote}
+              <div className="flex flex-1 items-center justify-center overflow-auto bg-[#111827]">
+                <img
+                  src={lightboxSub.selfieUrl}
+                  alt={`Selfie ${lightboxSub.employeeName}`}
+                  className="max-h-[65dvh] w-full object-contain"
+                />
               </div>
-            )}
+              {lightboxSub.employeeNote && (
+                <div className="shrink-0 border-t border-[#E5E7EB] px-4 pt-2.5 pb-[max(12px,env(safe-area-inset-bottom))] text-xs text-[#374151]">
+                  <span className="font-semibold">Catatan:</span> {lightboxSub.employeeNote}
+                </div>
+              )}
+            </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
 
       {/* Approve Modal */}
       {approveTarget && (
-        <div
-          className="animate-sekop-backdrop no-print fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 print:hidden"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="approve-sub-title"
-          onClick={() => !processing && setApproveTarget(null)}
-        >
+        <ModalPortal>
           <div
-            className="animate-sekop-modal max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[#E5E7EB] bg-white p-6 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
+            className="animate-sekop-backdrop no-print fixed inset-0 z-[999] flex items-end justify-center bg-black/50 p-2 backdrop-blur-[2px] sm:items-center sm:p-4 print:hidden"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="approve-sub-title"
+            onClick={() => !processing && setApproveTarget(null)}
           >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h3
-                  id="approve-sub-title"
-                  className="font-display text-lg font-bold text-[#111827]"
+            <div
+              className="animate-sekop-modal flex max-h-[85dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[#E5E7EB] px-5 py-4">
+                <div>
+                  <h3
+                    id="approve-sub-title"
+                    className="font-display text-lg font-bold text-[#111827]"
+                  >
+                    Setujui Pengajuan Absen
+                  </h3>
+                  <p className="text-xs text-[#6B7280]">
+                    Otomatis tercatat sebagai Hadir di Laporan Rekap Upah Karyawan.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => !processing && setApproveTarget(null)}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#6B7280] hover:bg-[#F3F4F6]"
+                  aria-label="Tutup"
                 >
-                  Setujui Pengajuan Absen
-                </h3>
-                <p className="text-xs text-[#6B7280]">
-                  Otomatis tercatat sebagai Hadir di Laporan Rekap Upah Karyawan.
-                </p>
+                  <X className="h-4 w-4" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => !processing && setApproveTarget(null)}
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-[#6B7280] hover:bg-[#F3F4F6]"
-                aria-label="Tutup"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
 
-            <div className="mt-4 flex items-center gap-3 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3">
+              <div className="pos-scroll flex-1 overflow-y-auto px-5 py-4">
+              <div className="flex items-center gap-3 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3">
               <img
                 src={approveTarget.selfieUrl}
                 alt={approveTarget.employeeName}
@@ -716,8 +721,9 @@ export function AttendanceApprovalSection({
                 </div>
               )}
             </div>
+            </div>
 
-            <div className="mt-5 flex items-center justify-end gap-2">
+            <div className="flex shrink-0 items-center justify-end gap-2 border-t border-[#E5E7EB] bg-white px-5 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
               <button
                 type="button"
                 disabled={processing}
@@ -736,74 +742,81 @@ export function AttendanceApprovalSection({
                 <span>{processing ? 'Memproses...' : 'Setujui & Sinkron Upah'}</span>
               </button>
             </div>
+            </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
 
       {/* Reject Modal */}
       {rejectTarget && (
-        <div
-          className="animate-sekop-backdrop no-print fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 print:hidden"
-          role="dialog"
-          aria-modal="true"
-          onClick={() => !processing && setRejectTarget(null)}
-        >
+        <ModalPortal>
           <div
-            className="animate-sekop-modal w-full max-w-md rounded-2xl border border-[#E5E7EB] bg-white p-6 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
+            className="animate-sekop-backdrop no-print fixed inset-0 z-[999] flex items-end justify-center bg-black/50 p-2 backdrop-blur-[2px] sm:items-center sm:p-4 print:hidden"
+            role="dialog"
+            aria-modal="true"
+            onClick={() => !processing && setRejectTarget(null)}
           >
-            <h3 className="font-display text-lg font-bold text-[#111827]">
-              Tolak Pengajuan Absen?
-            </h3>
-            <p className="mt-1 text-xs text-[#6B7280]">
-              Pengajuan dari <strong>{rejectTarget.employeeName}</strong> ({rejectTarget.date}) tidak akan dimasukkan ke Laporan Rekap Upah.
-            </p>
-
-            <div className="mt-4">
-              <label className="mb-1 block text-xs font-semibold text-[#374151]">
-                Alasan / Catatan Penolakan (Opsional)
-              </label>
-              <textarea
-                rows={3}
-                maxLength={300}
-                value={rejectNote}
-                onChange={(e) => setRejectNote(e.target.value)}
-                placeholder="Contoh: Foto selfie kurang jelas atau belum berada di lokasi."
-                className="w-full rounded-xl border border-[#D1D5DB] p-3 text-xs font-medium text-[#111827] focus:border-[#B91C1C] focus:outline-none"
-              />
-            </div>
-
-            {rejectError && (
-              <div
-                role="alert"
-                className="mt-3 flex items-center gap-2 rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs font-semibold text-[#B91C1C]"
-              >
-                <AlertCircle className="h-4 w-4 shrink-0" />
-                <span>{rejectError}</span>
+            <div
+              className="animate-sekop-modal flex max-h-[85dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="shrink-0 border-b border-[#E5E7EB] px-5 py-4">
+                <h3 className="font-display text-lg font-bold text-[#111827]">
+                  Tolak Pengajuan Absen?
+                </h3>
+                <p className="mt-1 text-xs text-[#6B7280]">
+                  Pengajuan dari <strong>{rejectTarget.employeeName}</strong> ({rejectTarget.date}) tidak akan dimasukkan ke Laporan Rekap Upah.
+                </p>
               </div>
-            )}
 
-            <div className="mt-5 flex items-center justify-end gap-2">
-              <button
-                type="button"
-                disabled={processing}
-                onClick={() => setRejectTarget(null)}
-                className="min-h-[40px] rounded-xl border border-[#D1D5DB] bg-white px-4 text-xs font-semibold text-[#374151] hover:bg-[#F3F4F6]"
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                disabled={processing}
-                onClick={() => void handleConfirmReject()}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#B91C1C] px-4 text-xs font-bold text-white hover:bg-[#991B1B] disabled:opacity-60"
-              >
-                <X className="h-4 w-4" />
-                <span>{processing ? 'Menolak...' : 'Ya, Tolak Absen'}</span>
-              </button>
+              <div className="pos-scroll flex-1 overflow-y-auto px-5 py-4">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#374151]">
+                    Alasan / Catatan Penolakan (Opsional)
+                  </label>
+                  <textarea
+                    rows={3}
+                    maxLength={300}
+                    value={rejectNote}
+                    onChange={(e) => setRejectNote(e.target.value)}
+                    placeholder="Contoh: Foto selfie kurang jelas atau belum berada di lokasi."
+                    className="w-full rounded-xl border border-[#D1D5DB] p-3 text-xs font-medium text-[#111827] focus:border-[#B91C1C] focus:outline-none"
+                  />
+                </div>
+
+                {rejectError && (
+                  <div
+                    role="alert"
+                    className="mt-3 flex items-center gap-2 rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs font-semibold text-[#B91C1C]"
+                  >
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    <span>{rejectError}</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex shrink-0 items-center justify-end gap-2 border-t border-[#E5E7EB] bg-white px-5 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
+                <button
+                  type="button"
+                  disabled={processing}
+                  onClick={() => setRejectTarget(null)}
+                  className="min-h-[40px] rounded-xl border border-[#D1D5DB] bg-white px-4 text-xs font-semibold text-[#374151] hover:bg-[#F3F4F6]"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  disabled={processing}
+                  onClick={() => void handleConfirmReject()}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#B91C1C] px-4 text-xs font-bold text-white hover:bg-[#991B1B] disabled:opacity-60"
+                >
+                  <X className="h-4 w-4" />
+                  <span>{processing ? 'Menolak...' : 'Ya, Tolak Absen'}</span>
+                </button>
+              </div>
             </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
 
       {/* Confirm Delete Submission */}

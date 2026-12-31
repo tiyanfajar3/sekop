@@ -1,4 +1,5 @@
 import { useMemo, useState, FormEvent, useEffect, useRef, ChangeEvent } from 'react';
+import { ModalPortal } from './ModalPortal';
 import {
   Wallet,
   Banknote,
@@ -2486,40 +2487,42 @@ export function WalletView({
 
       {/* Add / Edit Wallet Modal */}
       {walletModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="wallet-modal-title"
-          onClick={() => setWalletModalOpen(false)}
-        >
+        <ModalPortal>
           <div
-            className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-[#E5E7EB] bg-white p-6 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
+            className="no-print fixed inset-0 z-[999] flex items-end justify-center bg-black/50 p-2 backdrop-blur-[2px] sm:items-center sm:p-4 print:hidden"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="wallet-modal-title"
+            onClick={() => setWalletModalOpen(false)}
           >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2
-                  id="wallet-modal-title"
-                  className="font-display text-lg font-bold text-[#111827]"
+            <div
+              className="flex max-h-[85dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[#E5E7EB] px-5 py-4">
+                <div>
+                  <h2
+                    id="wallet-modal-title"
+                    className="font-display text-lg font-bold text-[#111827]"
+                  >
+                    {editingWallet ? 'Edit Dompet' : 'Tambah Dompet Baru'}
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[#6B7280]">
+                    Atur nama dompet, saldo awal, dan keterangan untuk memudahkan pencatatan kas.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setWalletModalOpen(false)}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#6B7280] hover:bg-[#F3F4F6]"
+                  aria-label="Tutup"
                 >
-                  {editingWallet ? 'Edit Dompet' : 'Tambah Dompet Baru'}
-                </h2>
-                <p className="mt-0.5 text-xs text-[#6B7280]">
-                  Atur nama dompet, saldo awal, dan keterangan untuk memudahkan pencatatan kas.
-                </p>
+                  <X className="h-4 w-4" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setWalletModalOpen(false)}
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-[#6B7280] hover:bg-[#F3F4F6]"
-                aria-label="Tutup"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
 
-            <form onSubmit={handleWalletSubmit} className="mt-5 space-y-4">
+              <form onSubmit={handleWalletSubmit} className="flex min-h-0 flex-1 flex-col">
+              <div className="pos-scroll flex-1 space-y-4 overflow-y-auto px-5 py-4">
               <div>
                 <label
                   htmlFor="wallet-name-input"
@@ -2648,7 +2651,9 @@ export function WalletView({
                 </div>
               )}
 
-              <div className="flex gap-2.5 pt-1">
+              </div>
+
+              <div className="flex shrink-0 gap-2.5 border-t border-[#E5E7EB] bg-white px-5 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
                 <button
                   type="button"
                   onClick={() => setWalletModalOpen(false)}
@@ -2663,9 +2668,10 @@ export function WalletView({
                   {editingWallet ? 'Simpan Perubahan' : 'Simpan Dompet'}
                 </button>
               </div>
-            </form>
+              </form>
+            </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
 
       {/* Confirm Delete Wallet */}
@@ -2691,18 +2697,19 @@ export function WalletView({
 
       {/* Proof Photo Lightbox Modal */}
       {proofPreviewTrx && isSafeImageDataUrl(proofPreviewTrx.proofUrl) && (
-        <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="proof-lightbox-title"
-          onClick={() => setProofPreviewTrx(null)}
-        >
+        <ModalPortal>
           <div
-            className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
+            className="no-print fixed inset-0 z-[1020] flex items-center justify-center bg-black/75 p-2 backdrop-blur-[2px] sm:p-4 print:hidden"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="proof-lightbox-title"
+            onClick={() => setProofPreviewTrx(null)}
           >
-            <div className="flex items-start justify-between gap-3 border-b border-[#E5E7EB] px-5 py-4">
+            <div
+              className="flex max-h-[85dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[#E5E7EB] px-5 py-4">
               <div className="min-w-0">
                 <h2
                   id="proof-lightbox-title"
@@ -2759,7 +2766,7 @@ export function WalletView({
               />
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E5E7EB] bg-[#F9FAFB] px-5 py-3">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[#E5E7EB] bg-[#F9FAFB] px-5 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
               <span className="text-[11px] font-medium text-[#6B7280]">
                 Ukuran file: {formatKilobytes(estimateDataUrlSizeBytes(proofPreviewTrx.proofUrl))}
               </span>
@@ -2781,46 +2788,49 @@ export function WalletView({
                 </button>
               </div>
             </div>
+            </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
 
       {/* Edit Mutation Modal */}
       {editingTrx && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="edit-mutation-modal-title"
-          onClick={() => setEditingTrx(null)}
-        >
+        <ModalPortal>
           <div
-            className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[#E5E7EB] bg-white p-6 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
+            className="no-print fixed inset-0 z-[999] flex items-end justify-center bg-black/50 p-2 backdrop-blur-[2px] sm:items-center sm:p-4 print:hidden"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="edit-mutation-modal-title"
+            onClick={() => setEditingTrx(null)}
           >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2
-                  id="edit-mutation-modal-title"
-                  className="font-display text-lg font-bold text-[#111827]"
+            <div
+              className="flex max-h-[85dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[#E5E7EB] px-5 py-4">
+                <div>
+                  <h2
+                    id="edit-mutation-modal-title"
+                    className="font-display text-lg font-bold text-[#111827]"
+                  >
+                    Edit Mutasi Dompet
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[#6B7280]">
+                    Saldo dompet dan saldo berjalan otomatis dihitung ulang setelah disimpan.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEditingTrx(null)}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#6B7280] hover:bg-[#F3F4F6]"
+                  aria-label="Tutup modal edit mutasi"
                 >
-                  Edit Mutasi Dompet
-                </h2>
-                <p className="mt-0.5 text-xs text-[#6B7280]">
-                  Saldo dompet dan saldo berjalan otomatis dihitung ulang setelah disimpan.
-                </p>
+                  <X className="h-4 w-4" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setEditingTrx(null)}
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-[#6B7280] hover:bg-[#F3F4F6]"
-                aria-label="Tutup modal edit mutasi"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
 
-            <form onSubmit={handleEditMutationSubmit} className="mt-5 space-y-4">
+              <form onSubmit={handleEditMutationSubmit} className="flex min-h-0 flex-1 flex-col">
+              <div className="pos-scroll flex-1 space-y-4 overflow-y-auto px-5 py-4">
               {/* Type Toggle */}
               <div className="grid grid-cols-2 gap-2 rounded-xl bg-[#F3F4F6] p-1">
                 <button
@@ -3097,7 +3107,9 @@ export function WalletView({
                 </div>
               )}
 
-              <div className="flex gap-2.5 pt-1">
+              </div>
+
+              <div className="flex shrink-0 gap-2.5 border-t border-[#E5E7EB] bg-white px-5 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
                 <button
                   type="button"
                   onClick={() => setEditingTrx(null)}
@@ -3113,9 +3125,10 @@ export function WalletView({
                   Simpan Perubahan
                 </button>
               </div>
-            </form>
+              </form>
+            </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
 
       {/* Confirm Delete Mutation / Paired Transfer */}

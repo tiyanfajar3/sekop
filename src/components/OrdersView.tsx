@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { ModalPortal } from './ModalPortal';
 import {
   Search,
   X,
@@ -1142,18 +1143,19 @@ export function OrdersView({
 
       {/* Order Detail Modal (Read-only for Kasir & Owner) */}
       {detailTarget && (
-        <div
-          className="animate-sekop-backdrop no-print fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="order-detail-title"
-          onClick={() => setDetailTarget(null)}
-        >
+        <ModalPortal>
           <div
-            className="animate-sekop-modal flex max-h-[90vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
+            className="animate-sekop-backdrop no-print fixed inset-0 z-[999] flex items-end justify-center bg-black/50 p-2 backdrop-blur-[2px] sm:items-center sm:p-4 print:hidden"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="order-detail-title"
+            onClick={() => setDetailTarget(null)}
           >
-            <div className="flex items-start justify-between gap-3 border-b border-[#E5E7EB] px-5 py-4">
+            <div
+              className="animate-sekop-modal flex max-h-[85dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[#E5E7EB] px-5 py-4">
               <div>
                 <h2
                   id="order-detail-title"
@@ -1324,7 +1326,7 @@ export function OrdersView({
               </div>
             </div>
 
-            <div className="flex gap-2.5 border-t border-[#E5E7EB] bg-white p-4">
+            <div className="flex shrink-0 gap-2.5 border-t border-[#E5E7EB] bg-white px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
               <button
                 type="button"
                 onClick={() => {
@@ -1345,8 +1347,9 @@ export function OrdersView({
                 Tutup
               </button>
             </div>
+            </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
 
       {/* Owner-Only Edit Transaction Modal (shared with ReportView) */}
@@ -1394,44 +1397,46 @@ export function OrdersView({
 
       {/* Kasir Request Delete Transaction Modal */}
       {!isOwner && requestDeleteTarget && (
-        <div
-          className="animate-sekop-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="request-delete-title"
-          onClick={() => {
-            if (!submittingDeleteRequest) setRequestDeleteTarget(null);
-          }}
-        >
+        <ModalPortal>
           <div
-            className="animate-sekop-modal w-full max-w-md rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-2xl sm:p-6"
-            onClick={(e) => e.stopPropagation()}
+            className="animate-sekop-backdrop no-print fixed inset-0 z-[999] flex items-end justify-center bg-black/50 p-2 backdrop-blur-[2px] sm:items-center sm:p-4 print:hidden"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="request-delete-title"
+            onClick={() => {
+              if (!submittingDeleteRequest) setRequestDeleteTarget(null);
+            }}
           >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h3
-                  id="request-delete-title"
-                  className="font-display text-base font-bold text-[#111827] sm:text-lg"
+            <div
+              className="animate-sekop-modal flex max-h-[85dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[#E5E7EB] px-5 py-4">
+                <div>
+                  <h3
+                    id="request-delete-title"
+                    className="font-display text-base font-bold text-[#111827] sm:text-lg"
+                  >
+                    Ajukan Hapus Struk
+                  </h3>
+                  <p className="mt-0.5 text-xs text-[#6B7280]">
+                    Permohonan akan dikirim ke Owner untuk ditinjau sebelum struk dihapus.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={submittingDeleteRequest}
+                  onClick={() => setRequestDeleteTarget(null)}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#111827]"
+                  aria-label="Tutup dialog pengajuan hapus"
                 >
-                  Ajukan Hapus Struk
-                </h3>
-                <p className="mt-0.5 text-xs text-[#6B7280]">
-                  Permohonan akan dikirim ke Owner untuk ditinjau sebelum struk dihapus.
-                </p>
+                  <X className="h-4 w-4" />
+                </button>
               </div>
-              <button
-                type="button"
-                disabled={submittingDeleteRequest}
-                onClick={() => setRequestDeleteTarget(null)}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#111827]"
-                aria-label="Tutup dialog pengajuan hapus"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
 
-            {/* Receipt Summary */}
-            <div className="mt-4 space-y-1.5 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3.5 text-xs">
+              <div className="pos-scroll flex-1 overflow-y-auto px-5 py-4">
+                {/* Receipt Summary */}
+                <div className="space-y-1.5 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3.5 text-xs">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[#6B7280]">No. Struk</span>
                 <span className="font-mono font-bold text-[#111827] tabular-nums">
@@ -1500,8 +1505,9 @@ export function OrdersView({
                 </p>
               )}
             </div>
+            </div>
 
-            <div className="mt-5 flex items-center justify-end gap-2">
+            <div className="flex shrink-0 items-center justify-end gap-2 border-t border-[#E5E7EB] bg-white px-5 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
               <button
                 type="button"
                 disabled={submittingDeleteRequest}
@@ -1526,8 +1532,9 @@ export function OrdersView({
                 <span>Kirim Pengajuan Hapus</span>
               </button>
             </div>
+            </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
     </div>
   );
