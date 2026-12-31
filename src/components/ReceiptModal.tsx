@@ -105,7 +105,7 @@ function ReceiptPaper({
         >
           SEKOP PURWAKARTA
         </div>
-        <div className={`mt-0.5 text-[10px] ${isPrintArea ? 'text-black' : 'text-[#4B5563]'}`}>
+        <div className={`receipt-tagline mt-0.5 text-[10px] ${isPrintArea ? 'text-black' : 'text-[#4B5563]'}`}>
           Seduhan Tenang di Sela Hari
         </div>
       </div>
@@ -117,14 +117,14 @@ function ReceiptPaper({
       />
 
       {/* Meta info */}
-      <div className="space-y-1 text-[10.5px]">
-        <div className="flex justify-between gap-2">
+      <div className="receipt-meta space-y-1 text-[10.5px]">
+        <div className="receipt-meta-row flex justify-between gap-2">
           <span className={`shrink-0 ${isPrintArea ? 'text-black' : 'text-[#4B5563]'}`}>
             No. Trx
           </span>
           <span className="truncate font-bold tabular-nums">{transaction.receiptNo}</span>
         </div>
-        <div className="flex justify-between gap-2">
+        <div className="receipt-meta-row flex justify-between gap-2">
           <span className={`shrink-0 ${isPrintArea ? 'text-black' : 'text-[#4B5563]'}`}>
             Waktu
           </span>
@@ -137,13 +137,13 @@ function ReceiptPaper({
             )}
           </span>
         </div>
-        <div className="flex justify-between gap-2">
+        <div className="receipt-meta-row flex justify-between gap-2">
           <span className={`shrink-0 ${isPrintArea ? 'text-black' : 'text-[#4B5563]'}`}>a.n.</span>
-          <span className="max-w-[155px] break-words text-right font-bold">
+          <span className="receipt-max-val max-w-[155px] break-words text-right font-bold">
             {transaction.customerName || 'Umum'}
           </span>
         </div>
-        <div className="flex justify-between gap-2">
+        <div className="receipt-meta-row flex justify-between gap-2">
           <span className={`shrink-0 ${isPrintArea ? 'text-black' : 'text-[#4B5563]'}`}>
             Metode
           </span>
@@ -151,16 +151,16 @@ function ReceiptPaper({
             {formatPaymentMethodLong(transaction.paymentMethod)}
           </span>
         </div>
-        <div className="flex justify-between gap-2">
+        <div className="receipt-meta-row flex justify-between gap-2">
           <span className={`shrink-0 ${isPrintArea ? 'text-black' : 'text-[#4B5563]'}`}>Item</span>
           <span className="tabular-nums">{totalItems} pcs</span>
         </div>
         {transaction.note && transaction.note.trim() && (
-          <div className="flex items-start justify-between gap-2 pt-0.5">
+          <div className="receipt-meta-row flex items-start justify-between gap-2 pt-0.5">
             <span className={`shrink-0 ${isPrintArea ? 'text-black' : 'text-[#4B5563]'}`}>
               Catatan
             </span>
-            <span className="max-w-[165px] break-words text-right">
+            <span className="receipt-max-val max-w-[165px] break-words text-right">
               {transaction.note.trim()}
             </span>
           </div>
@@ -174,7 +174,7 @@ function ReceiptPaper({
       />
 
       {/* Line items */}
-      <div className="space-y-1.5">
+      <div className="receipt-items space-y-1.5">
         {transaction.items.map((item, idx) => {
           const isOverridden = Boolean(item.priceOverridden || item.priceOverride);
           const effectiveUnitPrice =
@@ -189,13 +189,13 @@ function ReceiptPaper({
                 : null;
           return (
             <div key={`${item.menuId}-${item.name}-${idx}`} className="receipt-item-block">
-              <div className="flex flex-wrap items-center gap-1 font-bold">
+              <div className="receipt-item-name flex flex-wrap items-center gap-1 font-bold">
                 <span>{item.name}</span>
                 {isOverridden && (
                   <span
                     className={
                       isPrintArea
-                        ? 'text-[8.5px] font-semibold text-black'
+                        ? 'receipt-override-tag text-[8.5px] font-semibold text-black'
                         : 'rounded border border-[#F59E0B]/50 bg-[#FEF3C7] px-1 py-0.5 font-sans text-[8.5px] font-bold text-[#92400E]'
                     }
                   >
@@ -204,7 +204,7 @@ function ReceiptPaper({
                 )}
               </div>
               <div
-                className={`mt-0.5 flex items-center justify-between gap-2 text-[10px] ${
+                className={`receipt-item-sub mt-0.5 flex items-center justify-between gap-2 text-[10px] ${
                   isPrintArea ? 'text-black' : 'text-[#374151]'
                 }`}
               >
@@ -235,27 +235,27 @@ function ReceiptPaper({
       />
 
       {/* Totals */}
-      <div className="space-y-1">
-        <div className="flex justify-between gap-2 font-bold">
+      <div className="receipt-totals space-y-1">
+        <div className="receipt-totals-row flex justify-between gap-2 font-bold">
           <span>TOTAL</span>
-          <span className={`${isCompact ? 'text-xs' : 'text-sm'} tabular-nums`}>
+          <span className={`receipt-total-amount ${isCompact ? 'text-xs' : 'text-sm'} tabular-nums`}>
             {formatRupiah(transaction.total)}
           </span>
         </div>
         {transaction.paymentMethod === 'qris' ? (
-          <div className={`flex justify-between gap-2 font-bold ${isPrintArea ? 'text-black' : 'text-[#0F766E]'}`}>
+          <div className={`receipt-totals-row flex justify-between gap-2 font-bold ${isPrintArea ? 'text-black' : 'text-[#0F766E]'}`}>
             <span>QRIS</span>
             <span>Lunas</span>
           </div>
         ) : transaction.paymentMethod === 'transfer' ? (
-          <div className={`flex justify-between gap-2 font-bold ${isPrintArea ? 'text-black' : 'text-[#1D4ED8]'}`}>
+          <div className={`receipt-totals-row flex justify-between gap-2 font-bold ${isPrintArea ? 'text-black' : 'text-[#1D4ED8]'}`}>
             <span>Transfer</span>
             <span>Lunas</span>
           </div>
         ) : (
           <>
             <div
-              className={`flex justify-between gap-2 ${
+              className={`receipt-totals-row flex justify-between gap-2 ${
                 isPrintArea ? 'text-black' : 'text-[#374151]'
               }`}
             >
@@ -263,7 +263,7 @@ function ReceiptPaper({
               <span className="tabular-nums">{formatRupiah(transaction.paid)}</span>
             </div>
             <div
-              className={`flex justify-between gap-2 font-bold ${
+              className={`receipt-totals-row flex justify-between gap-2 font-bold ${
                 isPrintArea ? 'text-black' : 'text-[#0F766E]'
               }`}
             >
@@ -281,7 +281,7 @@ function ReceiptPaper({
       />
 
       <div
-        className={`text-center text-[10px] leading-relaxed ${
+        className={`receipt-footer text-center text-[10px] leading-relaxed ${
           isPrintArea ? 'text-black' : 'text-[#4B5563]'
         }`}
       >
