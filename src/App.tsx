@@ -2580,27 +2580,32 @@ export default function App() {
       .catch((error) => showToast(formatFirebaseErrorMessage(error)));
   };
 
-  const handleSaveAttendance = (record: EmployeeAttendance) => {
-    if (!ensureOwnerWritable()) return;
-    setEmployeeAttendance((prev) => {
-      const exists = prev.some((r) => r.id === record.id);
-      const next = exists
-        ? prev.map((r) => (r.id === record.id ? record : r))
-        : [record, ...prev];
-      saveEmployeeAttendance(next);
-      return next;
-    });
-    void upsertAttendanceDoc(record)
-      .then(() => {
-        void logAuditEvent(userProfile, {
-          action: 'attendance_record.save',
-          targetType: 'employeeAttendance',
-          targetId: record.id,
-          summary: `Simpan rekap upah "${record.employeeName}" (${record.date}) · Rp ${Math.round(record.total).toLocaleString('id-ID')}`,
-        });
-        showToast(`Catatan kehadiran "${record.employeeName}" disimpan`);
-      })
-      .catch((error) => showToast(formatFirebaseErrorMessage(error)));
+  const handleSaveAttendance = async (record: EmployeeAttendance): Promise<void> => {
+    if (!ensureOwnerWritable()) {
+      throw new Error('Aksi ini hanya dapat dilakukan oleh akun Owner.');
+    }
+    try {
+      await upsertAttendanceDoc(record);
+      setEmployeeAttendance((prev) => {
+        const exists = prev.some((r) => r.id === record.id);
+        const next = exists
+          ? prev.map((r) => (r.id === record.id ? record : r))
+          : [record, ...prev];
+        saveEmployeeAttendance(next);
+        return next;
+      });
+      void logAuditEvent(userProfile, {
+        action: 'attendance_record.save',
+        targetType: 'employeeAttendance',
+        targetId: record.id,
+        summary: `Simpan rekap upah "${record.employeeName}" (${record.date}) · Rp ${Math.round(record.total).toLocaleString('id-ID')}`,
+      });
+      showToast(`Catatan kehadiran "${record.employeeName}" disimpan`);
+    } catch (error) {
+      const message = formatFirebaseErrorMessage(error);
+      showToast(message);
+      throw new Error(message);
+    }
   };
 
   const handleDeleteAttendance = (recordId: string) => {

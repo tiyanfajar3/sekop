@@ -13,6 +13,8 @@ import {
   Calendar,
   RotateCcw,
   Clock,
+  Plus,
+  Loader2,
 } from 'lucide-react';
 import {
   AttendanceSettings,
@@ -61,7 +63,7 @@ interface EmployeeViewProps {
   onDeleteEmployee: (employeeId: string) => void;
   onSaveWageSettings: (settings: EmployeeWageSettings) => void;
   onSaveAttendanceSettings: (settings: AttendanceSettings) => Promise<void>;
-  onSaveAttendance: (record: EmployeeAttendance) => void;
+  onSaveAttendance: (record: EmployeeAttendance) => Promise<void>;
   onDeleteAttendance: (recordId: string) => void;
   onSubmitSelfAttendance: (submission: AttendanceSubmission) => Promise<void>;
   onResubmitSelfAttendance: (
@@ -135,7 +137,9 @@ export function EmployeeView({
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
 
-  // Attendance form state
+  // Attendance modal & form state
+  const [attendanceModalOpen, setAttendanceModalOpen] = useState<boolean>(false);
+  const [savingAttendance, setSavingAttendance] = useState<boolean>(false);
   const [editingRecordId, setEditingRecordId] = useState<string | null>(null);
   const [formEmployeeId, setFormEmployeeId] = useState<string>('');
   const [formDate, setFormDate] = useState<string>(() => getTodayDateInput());
@@ -231,17 +235,45 @@ export function EmployeeView({
     }
   }, [manageModalOpen, wageSettings]);
 
-  // When default wage settings change and user is adding a new "Hadir" row, sync defaults
+  // Close attendance modal with Escape when not saving
+  useEffect(() => {
+    if (!attendanceModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !savingAttendance) {
+        setAttendanceModalOpen(false);
+        setEditingRecordId(null);
+        setFormError(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [attendanceModalOpen, savingAttendance]);
+
+  // Apply resolved wage rates for selected employee when toggling Hadir vs Izin/Sakit/Libur
   const handleStatusChange = (nextStatus: AttendanceStatus) => {
     setFormStatus(nextStatus);
     if (nextStatus === 'hadir') {
-      setFormDailyWageRaw(String(wageSettings.dailyWage));
-      setFormMealRaw(String(wageSettings.mealAllowance));
-      setFormIncentiveRaw(String(wageSettings.defaultIncentive));
+      const selectedEmp = employees.find((e) => e.id === formEmployeeId);
+      const rates = resolveEmployeeWageRates(selectedEmp, wageSettings);
+      setFormDailyWageRaw(String(rates.dailyWage));
+      setFormMealRaw(String(rates.mealAllowance));
+      setFormIncentiveRaw(String(rates.defaultIncentive));
     } else {
       setFormDailyWageRaw('0');
       setFormMealRaw('0');
       setFormIncentiveRaw('0');
+    }
+  };
+
+  // Auto-sync default rates when picking a different employee in Add mode with status Hadir
+  const handleFormEmployeeChange = (nextEmpId: string) => {
+    setFormEmployeeId(nextEmpId);
+    if (!editingRecordId && formStatus === 'hadir') {
+      const selectedEmp = employees.find((e) => e.id === nextEmpId);
+      const rates = resolveEmployeeWageRates(selectedEmp, wageSettings);
+      setFormDailyWageRaw(String(rates.dailyWage));
+      setFormMealRaw(String(rates.mealAllowance));
+      setFormIncentiveRaw(String(rates.defaultIncentive));
     }
   };
 
@@ -359,19 +391,42 @@ export function EmployeeView({
   const formIncentive = parseCurrencyDigits(formIncentiveRaw);
   const formTotal = formDailyWage + formMeal + formIncentive;
 
-  const resetAttendanceForm = () => {
+  const resetAttendanceForm = (targetEmployeeId?: string) => {
+    const resolvedEmpId =
+      targetEmployeeId ??
+      (activeEmployees[0]?.id || employees[0]?.id || '');
+    const selectedEmp = employees.find((e) => e.id === resolvedEmpId);
+    const rates = resolveEmployeeWageRates(selectedEmp, wageSettings);
     setEditingRecordId(null);
+    setFormEmployeeId(resolvedEmpId);
     setFormDate(getTodayDateInput());
     setFormStatus('hadir');
-    setFormDailyWageRaw(String(wageSettings.dailyWage));
-    setFormMealRaw(String(wageSettings.mealAllowance));
-    setFormIncentiveRaw(String(wageSettings.defaultIncentive));
+    setFormDailyWageRaw(String(rates.dailyWage));
+    setFormMealRaw(String(rates.mealAllowance));
+    setFormIncentiveRaw(String(rates.defaultIncentive));
     setFormNote('');
     setFormError(null);
   };
 
-  const handleAttendanceSubmit = (e: FormEvent) => {
+  const openAddAttendanceModal = () => {
+    const defaultEmpId =
+      selectedEmployeeId !== 'all' && employees.some((e) => e.id === selectedEmployeeId)
+        ? selectedEmployeeId
+        : activeEmployees[0]?.id || employees[0]?.id || '';
+    resetAttendanceForm(defaultEmpId);
+    setAttendanceModalOpen(true);
+  };
+
+  const closeAttendanceModal = () => {
+    if (savingAttendance) return;
+    setAttendanceModalOpen(false);
+    resetAttendanceForm();
+  };
+
+  const handleAttendanceSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (savingAttendance) return;
+
     const emp = employees.find((item) => item.id === formEmployeeId);
     if (!emp) {
       setFormError('Pilih karyawan terlebih dahulu. Tambahkan karyawan di menu Kelola Karyawan.');
@@ -390,7 +445,7 @@ export function EmployeeView({
     const record: EmployeeAttendance = {
       id: existing ? existing.id : generateId('att'),
       employeeId: emp.id,
-      employeeName: emp.name,
+      employeeName: employeeNameById.get(emp.id) || emp.name,
       userUid: emp.linkedUid ?? existing?.userUid ?? null,
       date: formDate,
       status: formStatus,
@@ -403,8 +458,19 @@ export function EmployeeView({
       updatedAt: nowIso,
     };
 
-    onSaveAttendance(record);
-    resetAttendanceForm();
+    setSavingAttendance(true);
+    setFormError(null);
+    try {
+      await onSaveAttendance(record);
+      setAttendanceModalOpen(false);
+      resetAttendanceForm();
+    } catch (err) {
+      setFormError(
+        err instanceof Error ? err.message : 'Gagal menyimpan catatan kehadiran.'
+      );
+    } finally {
+      setSavingAttendance(false);
+    }
   };
 
   const handleStartEditRow = (rec: EmployeeAttendance) => {
@@ -417,7 +483,7 @@ export function EmployeeView({
     setFormIncentiveRaw(String(rec.incentive));
     setFormNote(rec.note || '');
     setFormError(null);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setAttendanceModalOpen(true);
   };
 
   // Manage Kasir Account & Wage handlers (bound strictly to Firebase users/{uid} with role === 'kasir')
@@ -557,6 +623,15 @@ export function EmployeeView({
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
+              onClick={openAddAttendanceModal}
+              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#0F766E] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#115E59] active:scale-[0.98]"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Catat Kehadiran</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setAttSettingsModalOpen(true)}
               className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[#CCFBF1] bg-[#F0FDFA] px-4 text-sm font-semibold text-[#0F766E] transition-colors hover:bg-[#CCFBF1] active:scale-[0.98]"
             >
@@ -569,7 +644,7 @@ export function EmployeeView({
             <button
               type="button"
               onClick={() => setManageModalOpen(true)}
-              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#0F766E] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#115E59] active:scale-[0.98]"
+              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[#D1D5DB] bg-white px-4 text-sm font-semibold text-[#111827] transition-colors hover:bg-[#F3F4F6] active:scale-[0.98]"
             >
               <Settings2 className="h-4 w-4" />
               <span>Kelola Karyawan &amp; Upah</span>
@@ -602,234 +677,26 @@ export function EmployeeView({
           onDeleteSubmission={onDeleteSubmission}
         />
 
-        {/* Form Input Kehadiran / Catatan Upah Harian */}
-        <section className="mt-6 rounded-2xl border border-[#E5E7EB] bg-white p-5 sm:p-6">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <h2 className="font-display text-lg font-bold text-[#111827]">
-                {editingRecordId ? 'Edit Catatan Kehadiran & Upah' : 'Catat Kehadiran / Upah Harian'}
-              </h2>
-              <p className="text-xs text-[#6B7280]">
-                Pilih status Hadir untuk mengisi nominal default otomatis, atau ubah manual per tanggal sesuai kebutuhan.
-              </p>
-            </div>
-            {editingRecordId && (
-              <button
-                type="button"
-                onClick={resetAttendanceForm}
-                className="inline-flex min-h-[36px] items-center gap-1.5 self-start rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] px-3 text-xs font-semibold text-[#374151] hover:bg-[#F3F4F6]"
-              >
-                <X className="h-3.5 w-3.5" />
-                <span>Batal Edit</span>
-              </button>
-            )}
-          </div>
-
-          {employees.length === 0 ? (
-            <div className="mt-4 flex flex-col items-center justify-center rounded-xl border border-dashed border-[#D1D5DB] bg-[#F9FAFB] p-6 text-center">
-              <Users className="h-7 w-7 text-[#9CA3AF]" />
-              <p className="mt-2 text-sm font-semibold text-[#111827]">
-                Belum ada data karyawan
-              </p>
-              <p className="mt-1 text-xs text-[#6B7280]">
-                Tambahkan minimal satu karyawan terlebih dahulu untuk mulai mencatat absensi &amp; upah harian.
-              </p>
-              <button
-                type="button"
-                onClick={() => setRegisterCashierOpen(true)}
-                className="mt-4 inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#0F766E] px-4 text-xs font-semibold text-white hover:bg-[#115E59]"
-              >
-                <UserPlus className="h-4 w-4" />
-                <span>Daftarkan Profil Kasir</span>
-              </button>
-            </div>
-          ) : (
-            <form onSubmit={handleAttendanceSubmit} className="mt-5 space-y-4">
-              <div className="grid gap-4 md:grid-cols-3">
-                {/* Employee Select */}
-                <div>
-                  <label
-                    htmlFor="att-employee"
-                    className="mb-1.5 block text-xs font-semibold text-[#374151]"
-                  >
-                    Nama Karyawan
-                  </label>
-                  <select
-                    id="att-employee"
-                    value={formEmployeeId}
-                    onChange={(e) => setFormEmployeeId(e.target.value)}
-                    className="min-h-[44px] w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 text-sm font-medium text-[#111827] focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none"
-                  >
-                    {selectableEmployees.map((emp) => (
-                      <option key={emp.id} value={emp.id}>
-                        {emp.name}
-                        {!emp.isActive ? ' (Nonaktif)' : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {/* Date Picker */}
-                <div>
-                  <label
-                    htmlFor="att-date"
-                    className="mb-1.5 block text-xs font-semibold text-[#374151]"
-                  >
-                    Tanggal Masuk Kerja
-                  </label>
-                  <input
-                    id="att-date"
-                    type="date"
-                    value={formDate}
-                    onChange={(e) => setFormDate(e.target.value)}
-                    className="min-h-[44px] w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 text-sm font-medium text-[#111827] focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none"
-                  />
-                  <p className="mt-1 text-[11px] font-medium text-[#0F766E]">
-                    {formatFullDateId(formDate)}
-                  </p>
-                </div>
-
-                {/* Status Toggle */}
-                <div>
-                  <span className="mb-1.5 block text-xs font-semibold text-[#374151]">
-                    Status Kehadiran
-                  </span>
-                  <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-[#F3F4F6] p-1">
-                    <button
-                      type="button"
-                      onClick={() => handleStatusChange('hadir')}
-                      className={`min-h-[36px] rounded-lg px-2 text-xs font-semibold transition-colors ${
-                        formStatus === 'hadir'
-                          ? 'bg-[#0F766E] text-white shadow-xs'
-                          : 'text-[#4B5563] hover:text-[#111827]'
-                      }`}
-                    >
-                      Hadir
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleStatusChange('izin')}
-                      className={`min-h-[36px] rounded-lg px-2 text-xs font-semibold transition-colors ${
-                        formStatus === 'izin'
-                          ? 'bg-[#B45309] text-white shadow-xs'
-                          : 'text-[#4B5563] hover:text-[#111827]'
-                      }`}
-                    >
-                      Izin / Sakit / Libur
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* Wage override fields */}
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                <div>
-                  <label
-                    htmlFor="att-daily-wage"
-                    className="mb-1.5 block text-xs font-semibold text-[#374151]"
-                  >
-                    Upah Harian (Rp)
-                  </label>
-                  <input
-                    id="att-daily-wage"
-                    type="text"
-                    inputMode="numeric"
-                    value={formDailyWageRaw ? formatPlainNumber(formDailyWage) : '0'}
-                    onChange={(e) => setFormDailyWageRaw(e.target.value.replace(/[^\d]/g, ''))}
-                    className="min-h-[44px] w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 font-mono text-sm font-bold text-[#111827] tabular-nums focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="att-meal"
-                    className="mb-1.5 block text-xs font-semibold text-[#374151]"
-                  >
-                    Uang Makan (Rp)
-                  </label>
-                  <input
-                    id="att-meal"
-                    type="text"
-                    inputMode="numeric"
-                    value={formMealRaw ? formatPlainNumber(formMeal) : '0'}
-                    onChange={(e) => setFormMealRaw(e.target.value.replace(/[^\d]/g, ''))}
-                    className="min-h-[44px] w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 font-mono text-sm font-bold text-[#111827] tabular-nums focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="att-incentive"
-                    className="mb-1.5 block text-xs font-semibold text-[#374151]"
-                  >
-                    Insentif (Rp)
-                  </label>
-                  <input
-                    id="att-incentive"
-                    type="text"
-                    inputMode="numeric"
-                    value={formIncentiveRaw ? formatPlainNumber(formIncentive) : '0'}
-                    onChange={(e) => setFormIncentiveRaw(e.target.value.replace(/[^\d]/g, ''))}
-                    className="min-h-[44px] w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 font-mono text-sm font-bold text-[#111827] tabular-nums focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <span className="mb-1.5 block text-xs font-semibold text-[#374151]">
-                    Total Baris (Otomatis)
-                  </span>
-                  <div className="flex min-h-[44px] items-center justify-between rounded-xl border border-[#BBF7D0] bg-[#DCFCE7] px-3.5">
-                    <span className="text-[11px] font-semibold text-[#166534]">Total</span>
-                    <span className="font-mono text-base font-bold text-[#14532D] tabular-nums">
-                      {formatRupiahCompact(formTotal)}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="grid gap-4 lg:grid-cols-[1fr_220px] lg:items-end">
-                <div>
-                  <label
-                    htmlFor="att-note"
-                    className="mb-1.5 block text-xs font-semibold text-[#374151]"
-                  >
-                    Keterangan (Opsional)
-                  </label>
-                  <input
-                    id="att-note"
-                    type="text"
-                    value={formNote}
-                    onChange={(e) => setFormNote(e.target.value)}
-                    placeholder={
-                      formStatus === 'izin'
-                        ? 'Contoh: izin sakit'
-                        : 'Contoh: lembur shift malam, bonus ramai'
-                    }
-                    className="min-h-[44px] w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 text-sm font-medium text-[#111827] focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none"
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#0F766E] px-5 text-sm font-bold text-white transition-colors hover:bg-[#115E59] active:scale-[0.98]"
-                >
-                  <Check className="h-4 w-4" />
-                  <span>{editingRecordId ? 'Simpan Perubahan' : 'Simpan Kehadiran'}</span>
-                </button>
-              </div>
-
-              {formError && (
-                <div
-                  role="alert"
-                  className="flex items-center gap-2 rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-3 py-2.5 text-xs font-semibold text-[#B91C1C]"
-                >
-                  <AlertCircle className="h-4 w-4 shrink-0" />
-                  <span>{formError}</span>
-                </div>
-              )}
-            </form>
-          )}
-        </section>
+        {/* Compact prompt when no employees exist yet */}
+        {employees.length === 0 && (
+          <section className="mt-6 flex flex-col items-center justify-center rounded-2xl border border-dashed border-[#D1D5DB] bg-white p-6 text-center">
+            <Users className="h-7 w-7 text-[#9CA3AF]" />
+            <p className="mt-2 text-sm font-semibold text-[#111827]">
+              Belum ada data karyawan
+            </p>
+            <p className="mt-1 text-xs text-[#6B7280]">
+              Tambahkan minimal satu karyawan terlebih dahulu untuk mulai mencatat absensi &amp; upah harian.
+            </p>
+            <button
+              type="button"
+              onClick={() => setRegisterCashierOpen(true)}
+              className="mt-4 inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#0F766E] px-4 text-xs font-semibold text-white hover:bg-[#115E59]"
+            >
+              <UserPlus className="h-4 w-4" />
+              <span>Daftarkan Profil Kasir</span>
+            </button>
+          </section>
+        )}
 
         {/* Filters + Spreadsheet Table */}
         <section className="mt-6 rounded-2xl border border-[#E5E7EB] bg-white p-5 sm:p-6">
@@ -981,7 +848,17 @@ export function EmployeeView({
                 {filteredRecords.length === 0 ? (
                   <tr>
                     <td colSpan={10} className="px-4 py-10 text-center text-sm text-[#6B7280]">
-                      Belum ada catatan kehadiran / upah pada filter ini.
+                      <p>Belum ada catatan kehadiran / upah pada filter ini.</p>
+                      {employees.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={openAddAttendanceModal}
+                          className="mt-3 inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#0F766E] px-3.5 text-xs font-semibold text-white hover:bg-[#115E59]"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          <span>Catat Kehadiran</span>
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ) : (
@@ -1646,6 +1523,297 @@ export function EmployeeView({
         onRegister={onRegisterCashier}
         onClose={() => setRegisterCashierOpen(false)}
       />
+
+      {/* Modal: Catat / Edit Kehadiran & Upah Harian */}
+      {attendanceModalOpen && (
+        <ModalPortal>
+          <div
+            className="no-print fixed inset-0 z-[999] flex items-end justify-center bg-black/50 p-2 backdrop-blur-[2px] sm:items-center sm:p-4 print:hidden"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="att-modal-title"
+            onClick={closeAttendanceModal}
+          >
+            <div
+              className="flex max-h-[85dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[#E5E7EB] px-5 py-4">
+                <div className="min-w-0">
+                  <h2
+                    id="att-modal-title"
+                    className="font-display text-lg font-bold text-[#111827]"
+                  >
+                    {editingRecordId
+                      ? 'Edit Kehadiran / Upah Harian'
+                      : 'Catat Kehadiran / Upah Harian'}
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[#6B7280]">
+                    Pilih status Hadir untuk mengisi nominal default otomatis, atau ubah manual per tanggal sesuai kebutuhan.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={savingAttendance}
+                  onClick={closeAttendanceModal}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#6B7280] hover:bg-[#F3F4F6] disabled:opacity-50"
+                  aria-label="Tutup"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="pos-scroll flex-1 overflow-y-auto px-5 py-4">
+                {employees.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[#D1D5DB] bg-[#F9FAFB] p-6 text-center">
+                    <Users className="h-7 w-7 text-[#9CA3AF]" />
+                    <p className="mt-2 text-sm font-semibold text-[#111827]">
+                      Belum ada data karyawan
+                    </p>
+                    <p className="mt-1 text-xs text-[#6B7280]">
+                      Tambahkan minimal satu profil kasir terlebih dahulu untuk mencatat kehadiran.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        closeAttendanceModal();
+                        setRegisterCashierOpen(true);
+                      }}
+                      className="mt-4 inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#0F766E] px-4 text-xs font-semibold text-white hover:bg-[#115E59]"
+                    >
+                      <UserPlus className="h-4 w-4" />
+                      <span>Daftarkan Profil Kasir</span>
+                    </button>
+                  </div>
+                ) : (
+                  <form
+                    id="attendance-modal-form"
+                    onSubmit={(e) => void handleAttendanceSubmit(e)}
+                    className="space-y-4"
+                  >
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      {/* Employee Select */}
+                      <div>
+                        <label
+                          htmlFor="att-employee"
+                          className="mb-1.5 block text-xs font-semibold text-[#374151]"
+                        >
+                          Nama Karyawan
+                        </label>
+                        <select
+                          id="att-employee"
+                          value={formEmployeeId}
+                          disabled={savingAttendance}
+                          onChange={(e) => handleFormEmployeeChange(e.target.value)}
+                          className="min-h-[44px] w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 text-sm font-medium text-[#111827] focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none disabled:bg-[#F9FAFB]"
+                        >
+                          {selectableEmployees.map((emp) => (
+                            <option key={emp.id} value={emp.id}>
+                              {employeeNameById.get(emp.id) || emp.name}
+                              {!emp.isActive ? ' (Nonaktif)' : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {/* Date Picker */}
+                      <div>
+                        <label
+                          htmlFor="att-date"
+                          className="mb-1.5 block text-xs font-semibold text-[#374151]"
+                        >
+                          Tanggal Masuk Kerja
+                        </label>
+                        <input
+                          id="att-date"
+                          type="date"
+                          value={formDate}
+                          disabled={savingAttendance}
+                          onChange={(e) => setFormDate(e.target.value)}
+                          className="min-h-[44px] w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 text-sm font-medium text-[#111827] focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none disabled:bg-[#F9FAFB]"
+                        />
+                        {formDate && (
+                          <p className="mt-1 text-[11px] font-medium text-[#0F766E]">
+                            {formatFullDateId(formDate)}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Status Toggle */}
+                    <div>
+                      <span className="mb-1.5 block text-xs font-semibold text-[#374151]">
+                        Status Kehadiran
+                      </span>
+                      <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-[#F3F4F6] p-1">
+                        <button
+                          type="button"
+                          disabled={savingAttendance}
+                          onClick={() => handleStatusChange('hadir')}
+                          className={`min-h-[38px] rounded-lg px-2 text-xs font-semibold transition-colors disabled:opacity-60 ${
+                            formStatus === 'hadir'
+                              ? 'bg-[#0F766E] text-white shadow-xs'
+                              : 'text-[#4B5563] hover:text-[#111827]'
+                          }`}
+                        >
+                          Hadir
+                        </button>
+                        <button
+                          type="button"
+                          disabled={savingAttendance}
+                          onClick={() => handleStatusChange('izin')}
+                          className={`min-h-[38px] rounded-lg px-2 text-xs font-semibold transition-colors disabled:opacity-60 ${
+                            formStatus === 'izin'
+                              ? 'bg-[#B45309] text-white shadow-xs'
+                              : 'text-[#4B5563] hover:text-[#111827]'
+                          }`}
+                        >
+                          Izin / Sakit / Libur
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Wage fields + Auto Total */}
+                    <div className="grid gap-3.5 sm:grid-cols-2">
+                      <div>
+                        <label
+                          htmlFor="att-daily-wage"
+                          className="mb-1.5 block text-xs font-semibold text-[#374151]"
+                        >
+                          Upah Harian (Rp)
+                        </label>
+                        <input
+                          id="att-daily-wage"
+                          type="text"
+                          inputMode="numeric"
+                          disabled={savingAttendance}
+                          value={formDailyWageRaw ? formatPlainNumber(formDailyWage) : '0'}
+                          onChange={(e) => setFormDailyWageRaw(e.target.value.replace(/[^\d]/g, ''))}
+                          className="min-h-[44px] w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 font-mono text-sm font-bold text-[#111827] tabular-nums focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none disabled:bg-[#F9FAFB]"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="att-meal"
+                          className="mb-1.5 block text-xs font-semibold text-[#374151]"
+                        >
+                          Uang Makan (Rp)
+                        </label>
+                        <input
+                          id="att-meal"
+                          type="text"
+                          inputMode="numeric"
+                          disabled={savingAttendance}
+                          value={formMealRaw ? formatPlainNumber(formMeal) : '0'}
+                          onChange={(e) => setFormMealRaw(e.target.value.replace(/[^\d]/g, ''))}
+                          className="min-h-[44px] w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 font-mono text-sm font-bold text-[#111827] tabular-nums focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none disabled:bg-[#F9FAFB]"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="att-incentive"
+                          className="mb-1.5 block text-xs font-semibold text-[#374151]"
+                        >
+                          Insentif (Rp)
+                        </label>
+                        <input
+                          id="att-incentive"
+                          type="text"
+                          inputMode="numeric"
+                          disabled={savingAttendance}
+                          value={formIncentiveRaw ? formatPlainNumber(formIncentive) : '0'}
+                          onChange={(e) => setFormIncentiveRaw(e.target.value.replace(/[^\d]/g, ''))}
+                          className="min-h-[44px] w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 font-mono text-sm font-bold text-[#111827] tabular-nums focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none disabled:bg-[#F9FAFB]"
+                        />
+                      </div>
+
+                      <div>
+                        <span className="mb-1.5 block text-xs font-semibold text-[#374151]">
+                          Total Baris (Otomatis)
+                        </span>
+                        <div className="flex min-h-[44px] items-center justify-between rounded-xl border border-[#BBF7D0] bg-[#DCFCE7] px-3.5">
+                          <span className="text-[11px] font-semibold text-[#166534]">Total</span>
+                          <span className="font-mono text-base font-bold text-[#14532D] tabular-nums">
+                            {formatRupiahCompact(formTotal)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Note */}
+                    <div>
+                      <label
+                        htmlFor="att-note"
+                        className="mb-1.5 block text-xs font-semibold text-[#374151]"
+                      >
+                        Keterangan (Opsional)
+                      </label>
+                      <input
+                        id="att-note"
+                        type="text"
+                        disabled={savingAttendance}
+                        value={formNote}
+                        onChange={(e) => setFormNote(e.target.value)}
+                        placeholder={
+                          formStatus === 'izin'
+                            ? 'Contoh: izin sakit'
+                            : 'Contoh: lembur shift malam, bonus ramai'
+                        }
+                        className="min-h-[44px] w-full rounded-xl border border-[#D1D5DB] bg-white px-3.5 text-sm font-medium text-[#111827] focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none disabled:bg-[#F9FAFB]"
+                      />
+                    </div>
+
+                    {formError && (
+                      <div
+                        role="alert"
+                        className="flex items-center gap-2 rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-3 py-2.5 text-xs font-semibold text-[#B91C1C]"
+                      >
+                        <AlertCircle className="h-4 w-4 shrink-0" />
+                        <span>{formError}</span>
+                      </div>
+                    )}
+                  </form>
+                )}
+              </div>
+
+              <div className="flex shrink-0 items-center justify-end gap-2.5 border-t border-[#E5E7EB] bg-white px-5 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
+                <button
+                  type="button"
+                  disabled={savingAttendance}
+                  onClick={closeAttendanceModal}
+                  className="min-h-[42px] rounded-xl border border-[#D1D5DB] bg-white px-4 text-xs font-semibold text-[#374151] transition-colors hover:bg-[#F3F4F6] disabled:opacity-50"
+                >
+                  Batal
+                </button>
+                {employees.length > 0 && (
+                  <button
+                    type="submit"
+                    form="attendance-modal-form"
+                    disabled={savingAttendance}
+                    className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-[#0F766E] px-5 text-xs font-bold text-white transition-colors hover:bg-[#115E59] active:scale-[0.98] disabled:opacity-60"
+                  >
+                    {savingAttendance ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        <span>Menyimpan...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Check className="h-4 w-4" />
+                        <span>
+                          {editingRecordId ? 'Simpan Perubahan' : 'Simpan Kehadiran'}
+                        </span>
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </ModalPortal>
+      )}
 
       {/* Confirm Delete Attendance Row */}
       <ConfirmDialog
