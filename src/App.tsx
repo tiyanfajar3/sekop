@@ -25,6 +25,8 @@ import {
   KeyRound,
   ChevronDown,
   X,
+  ClipboardCheck,
+  History,
 } from 'lucide-react';
 import {
   AnnouncementItem,
@@ -50,6 +52,8 @@ import {
   SecuritySettings,
   StockItem,
   StockOpnameLog,
+  StockOpnameSession,
+  StockOpnameSubmission,
   ThermalPaperSize,
   Transaction,
   UserProfile,
@@ -176,13 +180,30 @@ import {
   WalletTransferPayload,
   StockItemPayload,
   StockOpnameSessionPayload,
+  StockOpnameStagePayload,
   subscribeStockItems,
   subscribeStockOpnameLogs,
+  subscribeStockOpnameSubmissions,
+  subscribeMyStockOpnameSubmissions,
+  subscribeStockOpnameSessions,
+  subscribeMyStockOpnameSessions,
   createStockItemDoc,
   updateStockItemDoc,
   deleteStockItemDoc,
   submitStockOpnameAtomic,
+  createStockOpnameSubmissionDoc,
+  approveStockOpnameSubmissionAtomic,
+  rejectStockOpnameSubmissionDoc,
+  deleteStockOpnameSubmissionDoc,
   deleteStockOpnameLogDoc,
+  openStockOpnameSessionDoc,
+  submitOpeningOpnameSessionDoc,
+  submitClosingOpnameSessionDoc,
+  grantBypassOpeningOpnameSessionDoc,
+  approveStockOpnameSessionAtomic,
+  rejectStockOpnameSessionDoc,
+  deleteStockOpnameSessionDoc,
+  updateCashierStockOpnamePermissionDoc,
   subscribeAnnouncements,
   createAnnouncementDoc,
   updateAnnouncementDoc,
@@ -219,7 +240,7 @@ import { OrdersView } from './components/OrdersView';
 import { MenuManagerView } from './components/MenuManagerView';
 import { WalletView } from './components/WalletView';
 import { CashierWalletView } from './components/CashierWalletView';
-import { StockOpnameView } from './components/StockOpnameView';
+import { StockOpnameView, type StockSubTab } from './components/StockOpnameView';
 import { ReportView } from './components/ReportView';
 import { EmployeeView } from './components/EmployeeView';
 import { SettingsView } from './components/SettingsView';
@@ -277,6 +298,8 @@ export default function App() {
   const [ownerNotes, setOwnerNotes] = useState<OwnerNote[]>([]);
   const [stockItems, setStockItems] = useState<StockItem[]>([]);
   const [stockOpnameLogs, setStockOpnameLogs] = useState<StockOpnameLog[]>([]);
+  const [stockOpnameSubmissions, setStockOpnameSubmissions] = useState<StockOpnameSubmission[]>([]);
+  const [stockOpnameSessions, setStockOpnameSessions] = useState<StockOpnameSession[]>([]);
   const [expenseCategories, setExpenseCategories] = useState<string[]>(() =>
     loadExpenseCategories()
   );
@@ -310,6 +333,11 @@ export default function App() {
   const [resetSignal, setResetSignal] = useState(0);
   const [openOwnerNavGroup, setOpenOwnerNavGroup] = useState<string | null>(null);
   const [openMobileOwnerNavGroup, setOpenMobileOwnerNavGroup] = useState<string | null>(null);
+  const [stockNavRequest, setStockNavRequest] = useState<{
+    tab: 'opname' | 'history';
+    nonce: number;
+  } | null>(null);
+  const [activeStockSubTab, setActiveStockSubTab] = useState<StockSubTab>('opname');
   const ownerNavRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -458,6 +486,7 @@ export default function App() {
         setOwnerNotes([]);
         setStockItems([]);
         setStockOpnameLogs([]);
+        setStockOpnameSubmissions([]);
         setEmployees([]);
         setEmployeeAttendance([]);
         setCashierUsers([]);
@@ -517,6 +546,7 @@ export default function App() {
                 curr === 'kasir' ||
                 curr === 'pesanan' ||
                 curr === 'dompet' ||
+                curr === 'stok' ||
                 curr === 'karyawan' ||
                 curr === 'pengaturan'
                   ? curr
@@ -760,6 +790,40 @@ export default function App() {
           })
         : () => {};
 
+    // Read-only stock items & own opname submissions strictly scoped for Kasir
+    const unsubKasirStockItems =
+      userProfile && userProfile.role === 'kasir'
+        ? subscribeStockItems({
+            onData: (items, fromCache) => {
+              setStockItems(items);
+              clearSyncError('stockItems', fromCache);
+            },
+            onError: (error) => recordSyncError('stockItems', error),
+          })
+        : () => {};
+
+    const unsubMyStockOpnameSubmissions =
+      userProfile && userProfile.role === 'kasir'
+        ? subscribeMyStockOpnameSubmissions(userProfile.uid, {
+            onData: (items, fromCache) => {
+              setStockOpnameSubmissions(items);
+              clearSyncError('stockOpnameSubmissions', fromCache);
+            },
+            onError: (error) => recordSyncError('stockOpnameSubmissions', error),
+          })
+        : () => {};
+
+    const unsubMyStockOpnameSessions =
+      userProfile && userProfile.role === 'kasir'
+        ? subscribeMyStockOpnameSessions(userProfile.uid, {
+            onData: (items, fromCache) => {
+              setStockOpnameSessions(items);
+              clearSyncError('stockOpnameSessions', fromCache);
+            },
+            onError: (error) => recordSyncError('stockOpnameSessions', error),
+          })
+        : () => {};
+
     // Open crew announcements (safe for both Kasir & Owner; NEVER contains internal Owner data)
     const unsubAnnouncements = subscribeAnnouncements({
       onData: (items, fromCache) => {
@@ -783,6 +847,9 @@ export default function App() {
       unsubMyCashierWallet();
       unsubMyCashierWalletMutations();
       unsubMyWithdrawRequests();
+      unsubKasirStockItems();
+      unsubMyStockOpnameSubmissions();
+      unsubMyStockOpnameSessions();
       unsubAnnouncements();
     };
   }, [uid, isStaffActive, userProfile?.role]);
@@ -823,6 +890,7 @@ export default function App() {
       setOwnerNotes([]);
       setStockItems([]);
       setStockOpnameLogs([]);
+      setStockOpnameSubmissions([]);
       setEmployees([]);
       setEmployeeAttendance([]);
       setCashierUsers([]);
@@ -944,6 +1012,22 @@ export default function App() {
       onError: (error) => recordSyncError('stockOpnameLogs', error),
     });
 
+    const unsubStockOpnameSubmissions = subscribeStockOpnameSubmissions({
+      onData: (items, fromCache) => {
+        setStockOpnameSubmissions(items);
+        clearSyncError('stockOpnameSubmissions', fromCache);
+      },
+      onError: (error) => recordSyncError('stockOpnameSubmissions', error),
+    });
+
+    const unsubStockOpnameSessions = subscribeStockOpnameSessions({
+      onData: (items, fromCache) => {
+        setStockOpnameSessions(items);
+        clearSyncError('stockOpnameSessions', fromCache);
+      },
+      onError: (error) => recordSyncError('stockOpnameSessions', error),
+    });
+
     const unsubEmployees = subscribeEmployees({
       onData: (items, fromCache) => {
         setEmployees(items);
@@ -1007,6 +1091,8 @@ export default function App() {
       unsubOwnerNotes();
       unsubStockItems();
       unsubStockOpnameLogs();
+      unsubStockOpnameSubmissions();
+      unsubStockOpnameSessions();
       unsubEmployees();
       unsubAttendance();
       unsubCashierUsers();
@@ -1063,6 +1149,7 @@ export default function App() {
     setOwnerNotes([]);
     setStockItems([]);
     setStockOpnameLogs([]);
+    setStockOpnameSubmissions([]);
     setEmployees([]);
     setEmployeeAttendance([]);
     setAttendanceSubmissions([]);
@@ -1100,6 +1187,7 @@ export default function App() {
               curr === 'kasir' ||
               curr === 'pesanan' ||
               curr === 'dompet' ||
+              curr === 'stok' ||
               curr === 'karyawan' ||
               curr === 'pengaturan'
                 ? curr
@@ -2443,6 +2531,257 @@ export default function App() {
     }
   };
 
+  // Cashier Stock Opname submission & Owner review handlers
+  const handleSubmitStockOpnameSubmission = async (
+    payload: StockOpnameSessionPayload
+  ): Promise<void> => {
+    const submission = await createStockOpnameSubmissionDoc(
+      payload,
+      stockItems,
+      userProfile
+    );
+    setStockOpnameSubmissions((prev) => {
+      const next = [submission, ...prev.filter((s) => s.id !== submission.id)];
+      return next.sort((a, b) => (b.submittedAt || '').localeCompare(a.submittedAt || ''));
+    });
+    void logAuditEvent(userProfile, {
+      action: 'stock_opname.submit',
+      targetType: 'stockOpnameSubmissions',
+      targetId: submission.id,
+      summary: `Ajukan stock opname ${submission.date}: ${submission.itemCount} item (${submission.shortageCount} kurang, ${submission.surplusCount} lebih, ${submission.matchedCount} pas)${submission.note ? ` · ${submission.note}` : ''}`,
+    });
+    showToast(`Pengajuan stock opname ${submission.date} dikirim, menunggu review Owner`);
+  };
+
+  const handleApproveStockOpnameSubmission = async (
+    submissionId: string,
+    ownerNote: string
+  ): Promise<void> => {
+    if (!ensureOwnerWritable()) {
+      throw new Error('Aksi ini hanya dapat dilakukan oleh akun Owner.');
+    }
+    const { submission, log, updatedItems } = await approveStockOpnameSubmissionAtomic(
+      submissionId,
+      ownerNote,
+      userProfile
+    );
+    const updatedMap = new Map(updatedItems.map((u) => [u.itemId, u]));
+    setStockItems((prev) =>
+      prev.map((item) => {
+        const u = updatedMap.get(item.id);
+        return u
+          ? {
+              ...item,
+              currentStock: u.currentStock,
+              updatedAt: u.updatedAt,
+              updatedByUid: userProfile?.uid,
+              updatedByName: userProfile?.name,
+            }
+          : item;
+      })
+    );
+    setStockOpnameLogs((prev) =>
+      [log, ...prev.filter((l) => l.id !== log.id)].sort((a, b) => {
+        const byDate = (b.date || '').localeCompare(a.date || '');
+        if (byDate !== 0) return byDate;
+        return (b.createdAt || '').localeCompare(a.createdAt || '');
+      })
+    );
+    setStockOpnameSubmissions((prev) =>
+      prev.map((s) => (s.id === submission.id ? submission : s))
+    );
+    showToast(
+      `Opname ${submission.date} dari ${submission.submittedByName} disetujui & stok diperbarui`
+    );
+  };
+
+  const handleRejectStockOpnameSubmission = async (
+    submissionId: string,
+    ownerNote: string
+  ): Promise<void> => {
+    if (!ensureOwnerWritable()) {
+      throw new Error('Aksi ini hanya dapat dilakukan oleh akun Owner.');
+    }
+    const updated = await rejectStockOpnameSubmissionDoc(
+      submissionId,
+      ownerNote,
+      userProfile
+    );
+    setStockOpnameSubmissions((prev) =>
+      prev.map((s) => (s.id === updated.id ? updated : s))
+    );
+    showToast(`Pengajuan opname ${updated.date} ditolak`);
+  };
+
+  const handleDeleteStockOpnameSubmission = async (
+    submissionId: string
+  ): Promise<void> => {
+    if (!ensureOwnerWritable()) return;
+    try {
+      await deleteStockOpnameSubmissionDoc(submissionId, userProfile);
+      setStockOpnameSubmissions((prev) => prev.filter((s) => s.id !== submissionId));
+      showToast('Arsip pengajuan opname dihapus');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : formatFirebaseErrorMessage(error));
+    }
+  };
+
+  // 2-Stage Shift Stock Opname session handlers (Datang & Pulang)
+  const handleOpenShiftSession = async (date: string): Promise<StockOpnameSession> => {
+    const session = await openStockOpnameSessionDoc(date, userProfile);
+    setStockOpnameSessions((prev) => {
+      const next = [session, ...prev.filter((s) => s.id !== session.id)];
+      return next.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    });
+    void logAuditEvent(userProfile, {
+      action: 'stock_opname_session.open',
+      targetType: 'stockOpnameSessions',
+      targetId: session.id,
+      summary: `Buka sesi shift stock opname ${session.date}`,
+    });
+    showToast(`Sesi shift opname ${session.date} dibuka`);
+    return session;
+  };
+
+  const handleSubmitShiftOpening = async (
+    sessionId: string,
+    payload: StockOpnameStagePayload
+  ): Promise<void> => {
+    const updated = await submitOpeningOpnameSessionDoc(
+      sessionId,
+      payload,
+      stockItems,
+      userProfile
+    );
+    setStockOpnameSessions((prev) =>
+      prev.map((s) => (s.id === updated.id ? updated : s))
+    );
+    void logAuditEvent(userProfile, {
+      action: 'stock_opname_session.opening',
+      targetType: 'stockOpnameSessions',
+      targetId: updated.id,
+      summary: `Simpan Opname Datang ${updated.date}: ${updated.itemCount} item${updated.openingNote ? ` · ${updated.openingNote}` : ''}`,
+    });
+    showToast(`Opname Datang ${updated.date} disimpan. Lanjut ke Opname Pulang saat tutup shift.`);
+  };
+
+  const handleSubmitShiftClosing = async (
+    sessionId: string,
+    payload: StockOpnameStagePayload
+  ): Promise<void> => {
+    const updated = await submitClosingOpnameSessionDoc(
+      sessionId,
+      payload,
+      stockItems,
+      userProfile
+    );
+    setStockOpnameSessions((prev) =>
+      prev.map((s) => (s.id === updated.id ? updated : s))
+    );
+    void logAuditEvent(userProfile, {
+      action: 'stock_opname_session.submit',
+      targetType: 'stockOpnameSessions',
+      targetId: updated.id,
+      summary: `Ajukan Opname Shift ${updated.date}: ${updated.itemCount} item (${updated.shortageCount} kurang, ${updated.surplusCount} lebih, ${updated.matchedCount} pas)${updated.closingNote ? ` · ${updated.closingNote}` : ''}`,
+    });
+    showToast(`Opname Shift ${updated.date} diajukan, menunggu persetujuan Owner`);
+  };
+
+  const handleToggleShiftBypass = async (
+    sessionId: string,
+    enabled: boolean
+  ): Promise<void> => {
+    if (!ensureOwnerWritable()) return;
+    try {
+      const updated = await grantBypassOpeningOpnameSessionDoc(
+        sessionId,
+        enabled,
+        userProfile
+      );
+      setStockOpnameSessions((prev) =>
+        prev.map((s) => (s.id === updated.id ? updated : s))
+      );
+      showToast(
+        enabled
+          ? `Bypass Opname Datang diizinkan untuk ${updated.cashierName} (${updated.date})`
+          : `Bypass Opname Datang dibatalkan untuk ${updated.cashierName}`
+      );
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : formatFirebaseErrorMessage(error));
+    }
+  };
+
+  const handleApproveShiftSession = async (
+    sessionId: string,
+    ownerNote: string
+  ): Promise<void> => {
+    if (!ensureOwnerWritable()) {
+      throw new Error('Aksi ini hanya dapat dilakukan oleh akun Owner.');
+    }
+    const { session, log, updatedItems } = await approveStockOpnameSessionAtomic(
+      sessionId,
+      ownerNote,
+      userProfile
+    );
+    const updatedMap = new Map(updatedItems.map((u) => [u.itemId, u]));
+    setStockItems((prev) =>
+      prev.map((item) => {
+        const u = updatedMap.get(item.id);
+        return u
+          ? {
+              ...item,
+              currentStock: u.currentStock,
+              updatedAt: u.updatedAt,
+              updatedByUid: userProfile?.uid,
+              updatedByName: userProfile?.name,
+            }
+          : item;
+      })
+    );
+    setStockOpnameLogs((prev) =>
+      [log, ...prev.filter((l) => l.id !== log.id)].sort((a, b) => {
+        const byDate = (b.date || '').localeCompare(a.date || '');
+        if (byDate !== 0) return byDate;
+        return (b.createdAt || '').localeCompare(a.createdAt || '');
+      })
+    );
+    setStockOpnameSessions((prev) =>
+      prev.map((s) => (s.id === session.id ? session : s))
+    );
+    showToast(
+      `Opname shift ${session.date} (${session.cashierName}) disetujui & stok diperbarui`
+    );
+  };
+
+  const handleRejectShiftSession = async (
+    sessionId: string,
+    ownerNote: string
+  ): Promise<void> => {
+    if (!ensureOwnerWritable()) {
+      throw new Error('Aksi ini hanya dapat dilakukan oleh akun Owner.');
+    }
+    const updated = await rejectStockOpnameSessionDoc(
+      sessionId,
+      ownerNote,
+      userProfile
+    );
+    setStockOpnameSessions((prev) =>
+      prev.map((s) => (s.id === updated.id ? updated : s))
+    );
+    showToast(`Opname shift ${updated.date} dikembalikan untuk cek ulang`);
+  };
+
+  const handleDeleteShiftSession = async (sessionId: string): Promise<void> => {
+    if (!ensureOwnerWritable()) return;
+    try {
+      await deleteStockOpnameSessionDoc(sessionId, userProfile);
+      setStockOpnameSessions((prev) => prev.filter((s) => s.id !== sessionId));
+      showToast('Arsip sesi opname shift dihapus');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : formatFirebaseErrorMessage(error));
+    }
+  };
+
   // Employee & Attendance CRUD handlers (Owner only -> Firestore + local cache)
   const handleRegisterCashier = async (
     payload: CashierRegistrationPayload
@@ -2518,6 +2857,32 @@ export default function App() {
       summary: `Perbarui profil & tarif kasir "${cashier.name}" (aktif: ${cashier.isActive ? 'ya' : 'tidak'})`,
     });
     showToast(`Profil & tarif "${cashier.name}" disimpan`);
+  };
+
+  const handleToggleCashierStockOpnamePermission = async (
+    cashier: UserProfile,
+    enabled: boolean
+  ): Promise<void> => {
+    if (!ensureOwnerWritable()) {
+      throw new Error('Aksi ini hanya dapat dilakukan oleh akun Owner.');
+    }
+    await updateCashierStockOpnamePermissionDoc(cashier, enabled, userProfile);
+    setCashierUsers((prev) =>
+      prev.map((u) =>
+        u.uid === cashier.uid ? { ...u, canInputStockOpname: enabled } : u
+      )
+    );
+    void logAuditEvent(userProfile, {
+      action: 'cashier.stock_opname_permission',
+      targetType: 'users',
+      targetId: cashier.uid,
+      summary: `${enabled ? 'Izinkan' : 'Tutup'} akses input Stock Opname untuk kasir "${cashier.name}"`,
+    });
+    showToast(
+      enabled
+        ? `Izin input Stock Opname diaktifkan untuk ${cashier.name}`
+        : `Izin input Stock Opname dinonaktifkan untuk ${cashier.name}`
+    );
   };
 
   const handleUpdateEmployee = (oldName: string, updated: EmployeeItem) => {
@@ -3041,28 +3406,88 @@ export default function App() {
     );
   }
 
-  const kasirNavItems: { id: AppTab; label: string; icon: typeof Store }[] = [
-    { id: 'kasir', label: 'Kasir', icon: Store },
-    { id: 'pesanan', label: 'Pesanan', icon: ClipboardList },
-    { id: 'dompet', label: 'Dompet', icon: Wallet },
-    { id: 'karyawan', label: 'Karyawan', icon: Users },
-    { id: 'pengaturan', label: 'Pengaturan', icon: Settings },
-  ];
+  const pendingStockOpnameCount = isOwnerRole
+    ? stockOpnameSubmissions.filter((s) => s.status === 'pending').length +
+      stockOpnameSessions.filter((s) => s.status === 'pending_approval').length
+    : 0;
 
-  const ownerNavGroups: {
+  type NavDropdownItem = {
+    key: string;
+    tab: AppTab;
+    label: string;
+    icon: typeof Store;
+    stockSubTab?: 'opname' | 'history';
+  };
+  type NavDropdownGroup = {
     id: string;
     label: string;
     icon: typeof Store;
-    items: { id: AppTab; label: string; icon: typeof Store }[];
-  }[] = [
+    items: NavDropdownItem[];
+  };
+
+  const handleSelectNavDropdownItem = (item: NavDropdownItem, mobile = false) => {
+    if (item.stockSubTab) {
+      setStockNavRequest({ tab: item.stockSubTab, nonce: Date.now() });
+      setActiveStockSubTab(item.stockSubTab);
+    }
+    setActiveTab(item.tab);
+    if (mobile) {
+      setOpenMobileOwnerNavGroup(null);
+    } else {
+      setOpenOwnerNavGroup(null);
+    }
+  };
+
+  const isNavDropdownItemActive = (item: NavDropdownItem): boolean => {
+    if (item.tab !== activeTab) return false;
+    if (item.stockSubTab) {
+      return activeStockSubTab === item.stockSubTab;
+    }
+    return true;
+  };
+
+  const kasirNavGroups: NavDropdownGroup[] = [
+    {
+      id: 'kasir-stok',
+      label: 'Stok',
+      icon: Package,
+      items: [
+        {
+          key: 'kasir-stok-opname',
+          tab: 'stok',
+          label: 'Stock Opname',
+          icon: ClipboardCheck,
+          stockSubTab: 'opname',
+        },
+        {
+          key: 'kasir-stok-riwayat',
+          tab: 'stok',
+          label: 'Riwayat Opname',
+          icon: History,
+          stockSubTab: 'history',
+        },
+      ],
+    },
+    {
+      id: 'kasir-akun',
+      label: 'Akun',
+      icon: Users,
+      items: [
+        { key: 'kasir-akun-karyawan', tab: 'karyawan', label: 'Karyawan / Absensi', icon: Users },
+        { key: 'kasir-akun-pengaturan', tab: 'pengaturan', label: 'Pengaturan', icon: Settings },
+      ],
+    },
+  ];
+
+  const ownerNavGroups: NavDropdownGroup[] = [
     {
       id: 'operasional',
       label: 'Operasional',
       icon: Store,
       items: [
-        { id: 'kasir', label: 'Kasir', icon: Store },
-        { id: 'pesanan', label: 'Pesanan', icon: ClipboardList },
-        { id: 'menu', label: 'Menu', icon: UtensilsCrossed },
+        { key: 'kasir', tab: 'kasir', label: 'Kasir', icon: Store },
+        { key: 'pesanan', tab: 'pesanan', label: 'Pesanan', icon: ClipboardList },
+        { key: 'menu', tab: 'menu', label: 'Menu', icon: UtensilsCrossed },
       ],
     },
     {
@@ -3070,8 +3495,8 @@ export default function App() {
       label: 'Keuangan',
       icon: Wallet,
       items: [
-        { id: 'dompet', label: 'Dompet', icon: Wallet },
-        { id: 'laporan', label: 'Laporan', icon: BarChart3 },
+        { key: 'dompet', tab: 'dompet', label: 'Dompet', icon: Wallet },
+        { key: 'laporan', tab: 'laporan', label: 'Laporan', icon: BarChart3 },
       ],
     },
     {
@@ -3079,15 +3504,15 @@ export default function App() {
       label: 'Manajemen',
       icon: Package,
       items: [
-        { id: 'stok', label: 'Stock Opname', icon: Package },
-        { id: 'karyawan', label: 'Karyawan', icon: Users },
-        { id: 'pengaturan', label: 'Pengaturan', icon: Settings },
+        { key: 'stok', tab: 'stok', label: 'Stock Opname', icon: Package },
+        { key: 'karyawan', tab: 'karyawan', label: 'Karyawan', icon: Users },
+        { key: 'pengaturan', tab: 'pengaturan', label: 'Pengaturan', icon: Settings },
       ],
     },
   ];
-  const activeMobileOwnerGroup = isOwnerRole
-    ? ownerNavGroups.find((g) => g.id === openMobileOwnerNavGroup) ?? null
-    : null;
+  const activeNavGroups = isOwnerRole ? ownerNavGroups : kasirNavGroups;
+  const activeMobileNavGroup =
+    activeNavGroups.find((g) => g.id === openMobileOwnerNavGroup) ?? null;
 
   const syncErrorEntries = Object.entries(syncErrors);
   const permissionDeniedCollections = syncErrorEntries
@@ -3211,7 +3636,7 @@ export default function App() {
 
               {ownerNavGroups.map((group) => {
                 const isGroupOpen = openOwnerNavGroup === group.id;
-                const isGroupActive = group.items.some((sub) => sub.id === activeTab);
+                const isGroupActive = group.items.some((sub) => sub.tab === activeTab);
                 const isLastGroup = group.id === 'manajemen';
                 return (
                   <div key={group.id} className="relative">
@@ -3254,16 +3679,141 @@ export default function App() {
                       >
                         {group.items.map((sub) => {
                           const SubIcon = sub.icon;
-                          const isSubActive = activeTab === sub.id;
+                          const isSubActive = isNavDropdownItemActive(sub);
                           return (
                             <button
-                              key={sub.id}
+                              key={sub.key}
                               type="button"
                               role="menuitem"
-                              onClick={() => {
-                                setActiveTab(sub.id);
-                                setOpenOwnerNavGroup(null);
-                              }}
+                              onClick={() => handleSelectNavDropdownItem(sub, false)}
+                              className={`flex min-h-[42px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-semibold transition-colors ${
+                                isSubActive
+                                  ? 'bg-[#F0FDFA] text-[#0F766E]'
+                                  : 'text-[#374151] hover:bg-[#F3F4F6] hover:text-[#111827]'
+                              }`}
+                            >
+                              <SubIcon
+                                className={`h-4 w-4 shrink-0 ${
+                                  isSubActive ? 'text-[#0F766E]' : 'text-[#6B7280]'
+                                }`}
+                              />
+                              <span className="whitespace-nowrap">{sub.label}</span>
+                              {sub.tab === 'stok' && pendingStockOpnameCount > 0 && (
+                                <span className="ml-auto rounded-full bg-[#F59E0B] px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">
+                                  {pendingStockOpnameCount}
+                                </span>
+                              )}
+                              {isSubActive && !(sub.tab === 'stok' && pendingStockOpnameCount > 0) && (
+                                <span
+                                  className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-[#0F766E]"
+                                  aria-hidden="true"
+                                />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </nav>
+          ) : (
+            <nav
+              ref={ownerNavRef}
+              className="hidden shrink-0 items-center gap-2.5 md:flex lg:gap-6"
+              aria-label="Navigasi utama kasir"
+            >
+              {(
+                [
+                  {
+                    id: 'kasir' as AppTab,
+                    label: 'Kasir',
+                    isActive: activeTab === 'kasir' || activeTab === 'pesanan',
+                  },
+                  {
+                    id: 'dompet' as AppTab,
+                    label: 'Dompet',
+                    isActive: activeTab === 'dompet',
+                  },
+                ]
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-current={item.isActive ? 'page' : undefined}
+                  onClick={() => {
+                    setOpenOwnerNavGroup(null);
+                    setActiveTab(item.id);
+                  }}
+                  className={`relative flex h-[61px] shrink-0 items-center gap-1.5 whitespace-nowrap px-1 text-sm font-semibold transition-colors ${
+                    item.isActive
+                      ? 'text-[#0F766E]'
+                      : 'text-[#4B5563] hover:text-[#111827]'
+                  }`}
+                >
+                  <span>{item.label}</span>
+                  {item.isActive && (
+                    <span
+                      className="absolute right-0 bottom-0 left-0 h-[2px] bg-[#0F766E]"
+                      aria-hidden="true"
+                    />
+                  )}
+                </button>
+              ))}
+
+              {kasirNavGroups.map((group) => {
+                const isGroupOpen = openOwnerNavGroup === group.id;
+                const isGroupActive = group.items.some((sub) => sub.tab === activeTab);
+                const isLastGroup = group.id === 'kasir-akun';
+                return (
+                  <div key={group.id} className="relative">
+                    <button
+                      type="button"
+                      aria-expanded={isGroupOpen}
+                      aria-haspopup="menu"
+                      onClick={() =>
+                        setOpenOwnerNavGroup((prev) =>
+                          prev === group.id ? null : group.id
+                        )
+                      }
+                      className={`relative flex h-[61px] shrink-0 items-center gap-1 whitespace-nowrap px-1 text-sm font-semibold transition-colors lg:gap-1.5 ${
+                        isGroupActive || isGroupOpen
+                          ? 'text-[#0F766E]'
+                          : 'text-[#4B5563] hover:text-[#111827]'
+                      }`}
+                    >
+                      <span>{group.label}</span>
+                      <ChevronDown
+                        className={`h-4 w-4 shrink-0 transition-transform duration-150 ${
+                          isGroupOpen ? 'rotate-180 text-[#0F766E]' : 'text-[#6B7280]'
+                        }`}
+                      />
+                      {isGroupActive && (
+                        <span
+                          className="absolute right-0 bottom-0 left-0 h-[2px] bg-[#0F766E]"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </button>
+
+                    {isGroupOpen && (
+                      <div
+                        role="menu"
+                        aria-label={`Menu ${group.label}`}
+                        className={`animate-sekop-dropdown absolute top-[calc(100%-1px)] z-50 min-w-[215px] rounded-xl border border-[#E5E7EB] bg-white p-1.5 shadow-xl ${
+                          isLastGroup ? 'right-0 lg:right-auto lg:left-0' : 'left-0'
+                        }`}
+                      >
+                        {group.items.map((sub) => {
+                          const SubIcon = sub.icon;
+                          const isSubActive = isNavDropdownItemActive(sub);
+                          return (
+                            <button
+                              key={sub.key}
+                              type="button"
+                              role="menuitem"
+                              onClick={() => handleSelectNavDropdownItem(sub, false)}
                               className={`flex min-h-[42px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-semibold transition-colors ${
                                 isSubActive
                                   ? 'bg-[#F0FDFA] text-[#0F766E]'
@@ -3288,42 +3838,6 @@ export default function App() {
                       </div>
                     )}
                   </div>
-                );
-              })}
-            </nav>
-          ) : (
-            <nav
-              className="hidden items-center gap-4 md:flex lg:gap-6"
-              aria-label="Navigasi utama"
-            >
-              {kasirNavItems.map((item) => {
-                const isActive = activeTab === item.id;
-                const NavIcon = item.icon;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    aria-current={isActive ? 'page' : undefined}
-                    onClick={() => setActiveTab(item.id)}
-                    className={`relative flex h-[61px] shrink-0 items-center gap-1.5 whitespace-nowrap px-0.5 text-sm font-semibold transition-colors ${
-                      isActive
-                        ? 'text-[#0F766E]'
-                        : 'text-[#4B5563] hover:text-[#111827]'
-                    }`}
-                  >
-                    <NavIcon
-                      className={`h-4 w-4 shrink-0 ${
-                        isActive ? 'text-[#0F766E]' : 'text-[#6B7280]'
-                      }`}
-                    />
-                    <span>{item.label}</span>
-                    {isActive && (
-                      <span
-                        className="absolute right-0 bottom-0 left-0 h-[2px] bg-[#0F766E]"
-                        aria-hidden="true"
-                      />
-                    )}
-                  </button>
                 );
               })}
             </nav>
@@ -3546,6 +4060,7 @@ export default function App() {
             mobileCartOpen={mobileCartOpen}
             setMobileCartOpen={setMobileCartOpen}
             resetSignal={resetSignal}
+            onOpenOrders={!isOwnerRole ? () => setActiveTab('pesanan') : undefined}
           />
         )}
 
@@ -3628,16 +4143,35 @@ export default function App() {
           ))}
 
         {activeTab === 'stok' &&
-          (isOwnerRole ? (
+          (isStaffActive && userProfile ? (
             <StockOpnameView
               stockItems={stockItems}
               stockOpnameLogs={stockOpnameLogs}
+              stockOpnameSubmissions={stockOpnameSubmissions}
               userProfile={userProfile}
               onCreateStockItem={handleCreateStockItem}
               onUpdateStockItem={handleUpdateStockItem}
               onDeleteStockItem={handleDeleteStockItem}
               onSubmitStockOpname={handleSubmitStockOpname}
+              onSubmitStockOpnameSubmission={handleSubmitStockOpnameSubmission}
+              onApproveStockOpnameSubmission={handleApproveStockOpnameSubmission}
+              onRejectStockOpnameSubmission={handleRejectStockOpnameSubmission}
+              onDeleteStockOpnameSubmission={handleDeleteStockOpnameSubmission}
               onDeleteStockOpnameLog={handleDeleteStockOpnameLog}
+              requestedSubTab={stockNavRequest}
+              onSubTabChange={setActiveStockSubTab}
+              cashierUsers={isOwnerRole ? cashierUsers : undefined}
+              onToggleCashierStockOpnamePermission={
+                isOwnerRole ? handleToggleCashierStockOpnamePermission : undefined
+              }
+              stockOpnameSessions={stockOpnameSessions}
+              onOpenShiftSession={handleOpenShiftSession}
+              onSubmitShiftOpening={handleSubmitShiftOpening}
+              onSubmitShiftClosing={handleSubmitShiftClosing}
+              onApproveShiftSession={handleApproveShiftSession}
+              onRejectShiftSession={handleRejectShiftSession}
+              onToggleShiftBypass={handleToggleShiftBypass}
+              onDeleteShiftSession={handleDeleteShiftSession}
             />
           ) : (
             <OwnerAccessDenied featureName="Stock Opname" userProfile={userProfile} />
@@ -3669,6 +4203,9 @@ export default function App() {
             userProfile={userProfile}
             onRegisterCashier={handleRegisterCashier}
             onUpdateCashierAndWage={handleUpdateCashierAndWage}
+            onToggleCashierStockOpnamePermission={
+              isOwnerRole ? handleToggleCashierStockOpnamePermission : undefined
+            }
             onUpdateEmployee={handleUpdateEmployee}
             onDeleteEmployee={handleDeleteEmployee}
             onSaveWageSettings={handleSaveWageSettings}
@@ -3718,8 +4255,8 @@ export default function App() {
 
       <CelebrationBurst burstId={celebrationId} />
 
-      {/* Mobile Owner Bottom Sheet / Popover for Nav Groups */}
-      {isOwnerRole && activeMobileOwnerGroup && (
+      {/* Mobile Bottom Sheet / Popover for Nav Groups (Owner & Kasir) */}
+      {activeMobileNavGroup && (
         <>
           <div
             className="animate-sekop-backdrop no-print fixed inset-0 z-[41] bg-black/30 backdrop-blur-[1px] md:hidden print:hidden"
@@ -3728,42 +4265,39 @@ export default function App() {
           />
           <div
             role="menu"
-            aria-label={`Menu ${activeMobileOwnerGroup.label}`}
+            aria-label={`Menu ${activeMobileNavGroup.label}`}
             className="animate-sekop-modal no-print fixed right-3 bottom-[72px] left-3 z-[42] overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-2xl md:hidden print:hidden"
           >
             <div className="flex items-center justify-between border-b border-[#F3F4F6] px-4 py-2.5">
               <div className="flex items-center gap-2">
                 {(() => {
-                  const GroupIcon = activeMobileOwnerGroup.icon;
+                  const GroupIcon = activeMobileNavGroup.icon;
                   return <GroupIcon className="h-4 w-4 text-[#0F766E]" />;
                 })()}
                 <span className="font-display text-sm font-bold text-[#111827]">
-                  {activeMobileOwnerGroup.label}
+                  {activeMobileNavGroup.label}
                 </span>
               </div>
               <button
                 type="button"
                 onClick={() => setOpenMobileOwnerNavGroup(null)}
                 className="flex h-7 w-7 items-center justify-center rounded-lg text-[#6B7280] transition-colors hover:bg-[#F3F4F6] hover:text-[#111827]"
-                aria-label={`Tutup menu ${activeMobileOwnerGroup.label}`}
+                aria-label={`Tutup menu ${activeMobileNavGroup.label}`}
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
             <div className="grid grid-cols-1 gap-1 p-2">
-              {activeMobileOwnerGroup.items.map((sub) => {
+              {activeMobileNavGroup.items.map((sub) => {
                 const SubIcon = sub.icon;
-                const isSubActive = activeTab === sub.id;
+                const isSubActive = isNavDropdownItemActive(sub);
                 return (
                   <button
-                    key={sub.id}
+                    key={sub.key}
                     type="button"
                     role="menuitem"
                     aria-current={isSubActive ? 'page' : undefined}
-                    onClick={() => {
-                      setActiveTab(sub.id);
-                      setOpenMobileOwnerNavGroup(null);
-                    }}
+                    onClick={() => handleSelectNavDropdownItem(sub, true)}
                     className={`flex min-h-[46px] w-full items-center justify-between rounded-xl px-3.5 text-left text-sm font-semibold transition-all duration-150 active:scale-[0.98] ${
                       isSubActive
                         ? 'bg-[#F0FDFA] text-[#0F766E]'
@@ -3782,9 +4316,13 @@ export default function App() {
                       </span>
                       <span>{sub.label}</span>
                     </span>
-                    {isSubActive && (
+                    {sub.tab === 'stok' && pendingStockOpnameCount > 0 ? (
+                      <span className="rounded-full bg-[#F59E0B] px-2 py-0.5 text-[10.5px] font-bold text-white tabular-nums">
+                        {pendingStockOpnameCount}
+                      </span>
+                    ) : isSubActive ? (
                       <span className="h-2 w-2 rounded-full bg-[#0F766E]" aria-hidden="true" />
-                    )}
+                    ) : null}
                   </button>
                 );
               })}
@@ -3796,7 +4334,7 @@ export default function App() {
       {/* Mobile Bottom Navigation Bar */}
       <nav
         className={`no-print fixed right-0 bottom-0 left-0 border-t border-[#E5E7EB] bg-white/95 backdrop-blur-sm md:hidden print:hidden ${
-          activeMobileOwnerGroup ? 'z-[43]' : 'z-40'
+          activeMobileNavGroup ? 'z-[43]' : 'z-40'
         }`}
         aria-label="Navigasi seluler"
       >
@@ -3826,7 +4364,7 @@ export default function App() {
             {ownerNavGroups.map((group) => {
               const GroupIcon = group.icon;
               const isGroupOpen = openMobileOwnerNavGroup === group.id;
-              const isGroupActive = group.items.some((sub) => sub.id === activeTab);
+              const isGroupActive = group.items.some((sub) => sub.tab === activeTab);
               const highlighted = isGroupActive || isGroupOpen;
               return (
                 <button
@@ -3863,28 +4401,84 @@ export default function App() {
             })}
           </div>
         ) : (
-          <div className="grid h-16 grid-cols-5 items-center">
-            {kasirNavItems.map((item) => {
+          <div className="grid h-16 grid-cols-4 items-center">
+            {(
+              [
+                {
+                  id: 'kasir' as AppTab,
+                  label: 'Kasir',
+                  icon: Store,
+                  isActive: activeTab === 'kasir' || activeTab === 'pesanan',
+                },
+                {
+                  id: 'dompet' as AppTab,
+                  label: 'Dompet',
+                  icon: Wallet,
+                  isActive: activeTab === 'dompet',
+                },
+              ]
+            ).map((item) => {
               const ItemIcon = item.icon;
-              const isItemActive = activeTab === item.id;
               return (
                 <button
                   key={item.id}
                   type="button"
-                  aria-current={isItemActive ? 'page' : undefined}
-                  onClick={() => setActiveTab(item.id)}
-                  className={`relative flex h-full min-w-0 flex-col items-center justify-center gap-0.5 px-1 transition-colors active:scale-[0.97] ${
-                    isItemActive ? 'text-[#0F766E]' : 'text-[#6B7280]'
+                  aria-current={item.isActive ? 'page' : undefined}
+                  onClick={() => {
+                    setOpenMobileOwnerNavGroup(null);
+                    setActiveTab(item.id);
+                  }}
+                  className={`relative flex h-full min-w-0 flex-col items-center justify-center gap-1 px-1 transition-colors active:scale-[0.97] ${
+                    item.isActive ? 'text-[#0F766E]' : 'text-[#6B7280]'
                   }`}
                 >
-                  {isItemActive && (
+                  {item.isActive && (
                     <span
-                      className="absolute top-0 right-2.5 left-2.5 h-[2px] rounded-b-full bg-[#0F766E]"
+                      className="absolute top-0 right-3 left-3 h-[2px] rounded-b-full bg-[#0F766E]"
                       aria-hidden="true"
                     />
                   )}
-                  <ItemIcon className="h-[19px] w-[19px] shrink-0" />
-                  <span className="truncate text-[10px] font-semibold">{item.label}</span>
+                  <ItemIcon className="h-5 w-5 shrink-0" />
+                  <span className="truncate text-[10.5px] font-semibold">{item.label}</span>
+                </button>
+              );
+            })}
+
+            {kasirNavGroups.map((group) => {
+              const GroupIcon = group.icon;
+              const isGroupOpen = openMobileOwnerNavGroup === group.id;
+              const isGroupActive = group.items.some((sub) => sub.tab === activeTab);
+              const highlighted = isGroupActive || isGroupOpen;
+              return (
+                <button
+                  key={group.id}
+                  type="button"
+                  aria-expanded={isGroupOpen}
+                  aria-haspopup="menu"
+                  onClick={() =>
+                    setOpenMobileOwnerNavGroup((prev) =>
+                      prev === group.id ? null : group.id
+                    )
+                  }
+                  className={`relative flex h-full min-w-0 flex-col items-center justify-center gap-1 px-1 transition-colors active:scale-[0.97] ${
+                    highlighted ? 'text-[#0F766E]' : 'text-[#6B7280]'
+                  }`}
+                >
+                  {highlighted && (
+                    <span
+                      className="absolute top-0 right-3 left-3 h-[2px] rounded-b-full bg-[#0F766E]"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <GroupIcon className="h-5 w-5 shrink-0" />
+                  <span className="inline-flex max-w-full items-center gap-0.5 text-[10.5px] font-semibold">
+                    <span className="truncate">{group.label}</span>
+                    <ChevronDown
+                      className={`h-3 w-3 shrink-0 transition-transform duration-150 ${
+                        isGroupOpen ? 'rotate-180 text-[#0F766E]' : 'opacity-70'
+                      }`}
+                    />
+                  </span>
                 </button>
               );
             })}

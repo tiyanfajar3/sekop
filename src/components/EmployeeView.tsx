@@ -15,6 +15,7 @@ import {
   Clock,
   Plus,
   Loader2,
+  ClipboardCheck,
 } from 'lucide-react';
 import {
   AttendanceSettings,
@@ -58,6 +59,10 @@ interface EmployeeViewProps {
     cashier: UserProfile,
     employee: EmployeeItem,
     oldName: string
+  ) => Promise<void>;
+  onToggleCashierStockOpnamePermission?: (
+    cashier: UserProfile,
+    enabled: boolean
   ) => Promise<void>;
   onUpdateEmployee: (oldName: string, updated: EmployeeItem) => void;
   onDeleteEmployee: (employeeId: string) => void;
@@ -118,6 +123,7 @@ export function EmployeeView({
   userProfile,
   onRegisterCashier,
   onUpdateCashierAndWage,
+  onToggleCashierStockOpnamePermission,
   onUpdateEmployee,
   onDeleteEmployee,
   onSaveWageSettings,
@@ -167,6 +173,7 @@ export function EmployeeView({
   const [editingCashierMealRaw, setEditingCashierMealRaw] = useState('');
   const [editingCashierIncentiveRaw, setEditingCashierIncentiveRaw] = useState('');
   const [savingCashier, setSavingCashier] = useState(false);
+  const [togglingStockPermUid, setTogglingStockPermUid] = useState<string | null>(null);
   const [empModalError, setEmpModalError] = useState<string | null>(null);
 
   const [wageDailyRaw, setWageDailyRaw] = useState<string>(() =>
@@ -1407,6 +1414,72 @@ export function EmployeeView({
                                 <span>Atur Tarif</span>
                               </button>
                             </div>
+                          </div>
+                        )}
+                        {onToggleCashierStockOpnamePermission && (
+                          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] px-2.5 py-2">
+                            <div className="flex min-w-0 items-center gap-2">
+                              <ClipboardCheck
+                                className={`h-3.5 w-3.5 shrink-0 ${
+                                  cashier.canInputStockOpname
+                                    ? 'text-[#0F766E]'
+                                    : 'text-[#9CA3AF]'
+                                }`}
+                              />
+                              <span className="truncate text-[11px] font-semibold text-[#374151]">
+                                Izinkan Input Stock Opname
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={Boolean(cashier.canInputStockOpname)}
+                              aria-label={`Izinkan Input Stock Opname untuk ${cashier.name}`}
+                              disabled={togglingStockPermUid === cashier.uid}
+                              onClick={() => {
+                                const nextVal = !cashier.canInputStockOpname;
+                                setTogglingStockPermUid(cashier.uid);
+                                setEmpModalError(null);
+                                void onToggleCashierStockOpnamePermission(cashier, nextVal)
+                                  .catch((err) => {
+                                    setEmpModalError(
+                                      err instanceof Error
+                                        ? err.message
+                                        : 'Gagal memperbarui izin Stock Opname.'
+                                    );
+                                  })
+                                  .finally(() => setTogglingStockPermUid(null));
+                              }}
+                              className="inline-flex items-center gap-2 disabled:opacity-60"
+                            >
+                              {togglingStockPermUid === cashier.uid && (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0F766E]" />
+                              )}
+                              <span
+                                className={`text-[10.5px] font-bold ${
+                                  cashier.canInputStockOpname
+                                    ? 'text-[#0F766E]'
+                                    : 'text-[#6B7280]'
+                                }`}
+                              >
+                                {cashier.canInputStockOpname ? 'Aktif' : 'Nonaktif'}
+                              </span>
+                              <span
+                                className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors ${
+                                  cashier.canInputStockOpname
+                                    ? 'bg-[#0F766E]'
+                                    : 'bg-[#D1D5DB]'
+                                }`}
+                              >
+                                <span
+                                  className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                                    cashier.canInputStockOpname
+                                      ? 'translate-x-4'
+                                      : 'translate-x-0'
+                                  }`}
+                                />
+                              </span>
+                            </button>
                           </div>
                         )}
                       </div>

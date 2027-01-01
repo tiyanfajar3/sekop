@@ -67,6 +67,7 @@ service cloud.firestore {
           && request.resource.data.get('role', '') == resource.data.get('role', '')
           && request.resource.data.get('isActive', true) == resource.data.get('isActive', true)
           && request.resource.data.get('email', '') == resource.data.get('email', '')
+          && request.resource.data.get('canInputStockOpname', false) == resource.data.get('canInputStockOpname', false)
           && request.resource.data.name is string
           && request.resource.data.name.size() > 0
           && request.resource.data.name.size() <= 80
@@ -387,9 +388,12 @@ service cloud.firestore {
         && request.resource.data.updatedByUid is string;
     }
 
-    // ---------- Stock Opname & Master Item Stok (Khusus Owner) ----------
+    // ---------- Stock Opname & Master Item Stok ----------
+    // Kasir boleh membaca stockItems untuk menghitung stok fisik saat Stock Opname,
+    // namun hanya Owner yang boleh menambah/mengubah/menghapus master stok.
     match /stockItems/{itemId} {
-      allow read, delete: if isOwner();
+      allow read: if isKasirOrOwner();
+      allow delete: if isOwner();
       allow create, update: if isOwner()
         && request.resource.data.name is string
         && request.resource.data.name.size() > 0
@@ -423,6 +427,143 @@ service cloud.firestore {
           || (request.resource.data.note is string && request.resource.data.note.size() <= 400)
         );
       allow update: if false;
+    }
+
+    // ---------- Pengajuan Stock Opname Kasir (stockOpnameSubmissions/{submissionId}) ----------
+    // Kasir hanya boleh membuat pengajuan berstatus 'pending' jika diberi izin Owner (users/{uid}.canInputStockOpname == true)
+    // dan hanya boleh membaca pengajuan miliknya sendiri.
+    // Hanya Owner yang boleh melihat semua pengajuan, menyetujui (menerapkan stok), menolak, atau menghapus.
+    match /stockOpnameSubmissions/{submissionId} {
+      allow read: if isOwner()
+        || (isKasirOrOwner() && resource.data.submittedByUid == request.auth.uid);
+      allow create: if isKasirOrOwner()
+        && (isOwner() || userData().get('canInputStockOpname', false) == true)
+        && request.resource.data.submittedByUid == request.auth.uid
+        && request.resource.data.submittedByName is string
+        && request.resource.data.submittedByName.size() > 0
+        && request.resource.data.submittedByName.size() <= 120
+        && request.resource.data.submittedAt is string
+        && request.resource.data.date is string
+        && request.resource.data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && request.resource.data.status == 'pending'
+        && request.resource.data.entries is list
+        && request.resource.data.entries.size() > 0
+        && request.resource.data.entries.size() <= 200
+        && request.resource.data.itemCount is int
+        && request.resource.data.itemCount > 0
+        && (
+          !('note' in request.resource.data)
+          || request.resource.data.note == null
+          || (request.resource.data.note is string && request.resource.data.note.size() <= 400)
+        )
+        && (!('ownerNote' in request.resource.data) || request.resource.data.ownerNote == null || request.resource.data.ownerNote == '')
+        && (!('reviewedAt' in request.resource.data) || request.resource.data.reviewedAt == null)
+        && (!('reviewedByUid' in request.resource.data) || request.resource.data.reviewedByUid == null)
+        && (!('reviewedByName' in request.resource.data) || request.resource.data.reviewedByName == null)
+        && (!('appliedLogId' in request.resource.data) || request.resource.data.appliedLogId == null);
+      allow update: if isOwner()
+        && resource.data.status == 'pending'
+        && request.resource.data.status in ['approved', 'rejected']
+        && request.resource.data.submittedByUid == resource.data.submittedByUid
+        && request.resource.data.reviewedByUid == request.auth.uid
+        && request.resource.data.reviewedAt is string
+        && (
+          !('ownerNote' in request.resource.data)
+          || request.resource.data.ownerNote == null
+          || (request.resource.data.ownerNote is string && request.resource.data.ownerNote.size() <= 300)
+        );
+      allow delete: if isOwner();
+    }
+
+    // ---------- Sesi Shift Stock Opname 2 Tahap (stockOpnameSessions/{date__uid}) ----------
+    // Kasir hanya boleh membuat/mengisi sesi miliknya jika canInputStockOpname == true.
+    // Input Pulang wajib didahului Opname Datang (status 'opening_submitted' / 'rejected')
+    // kecuali Owner memberi allowBypassOpening == true.
+    // Stok master stockItems hanya berubah saat Owner menyetujui ('approved').
+    match /stockOpnameSessions/{sessionId} {
+      allow read: if isOwner()
+        || (isKasirOrOwner() && resource.data.cashierUid == request.auth.uid);
+      allow create: if isOwner()
+        || (
+          isKasirOrOwner()
+          && userData().get('canInputStockOpname', false) == true
+          && request.resource.data.cashierUid == request.auth.uid
+          && request.resource.data.date is string
+          && request.resource.data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+          && sessionId == request.resource.data.date + '__' + request.auth.uid
+          && request.resource.data.cashierName is string
+          && request.resource.data.cashierName.size() > 0
+          && request.resource.data.cashierName.size() <= 120
+          && request.resource.data.status == 'open_needs_opening'
+          && request.resource.data.get('allowBypassOpening', false) == false
+          && request.resource.data.items is list
+          && request.resource.data.items.size() <= 200
+          && (!('reviewedAt' in request.resource.data) || request.resource.data.reviewedAt == null)
+          && (!('reviewedByUid' in request.resource.data) || request.resource.data.reviewedByUid == null)
+          && (!('appliedLogId' in request.resource.data) || request.resource.data.appliedLogId == null)
+        );
+      allow update: if (
+          isOwner()
+          && request.resource.data.cashierUid == resource.data.cashierUid
+          && request.resource.data.date == resource.data.date
+          && request.resource.data.status in [
+            'open_needs_opening',
+            'opening_submitted',
+            'pending_approval',
+            'approved',
+            'rejected'
+          ]
+          && (
+            !('ownerNote' in request.resource.data)
+            || request.resource.data.ownerNote == null
+            || (request.resource.data.ownerNote is string && request.resource.data.ownerNote.size() <= 300)
+          )
+        )
+        || (
+          isKasirOrOwner()
+          && userData().get('canInputStockOpname', false) == true
+          && resource.data.cashierUid == request.auth.uid
+          && request.resource.data.cashierUid == resource.data.cashierUid
+          && request.resource.data.date == resource.data.date
+          && request.resource.data.get('allowBypassOpening', false) == resource.data.get('allowBypassOpening', false)
+          && request.resource.data.get('reviewedAt', null) == resource.data.get('reviewedAt', null)
+          && request.resource.data.get('reviewedByUid', null) == resource.data.get('reviewedByUid', null)
+          && request.resource.data.get('reviewedByName', null) == resource.data.get('reviewedByName', null)
+          && request.resource.data.get('appliedLogId', null) == resource.data.get('appliedLogId', null)
+          && request.resource.data.get('ownerNote', '') == resource.data.get('ownerNote', '')
+          && request.resource.data.items is list
+          && request.resource.data.items.size() > 0
+          && request.resource.data.items.size() <= 200
+          && (
+            // Tahap 1: Simpan / perbarui Opname Datang
+            (
+              resource.data.status in ['open_needs_opening', 'opening_submitted']
+              && request.resource.data.status == 'opening_submitted'
+            )
+            // Tahap 2: Ajukan Opname Pulang (wajib Datang terisi atau ada bypass Owner; boleh revisi saat rejected)
+            || (
+              (
+                resource.data.status in ['opening_submitted', 'rejected']
+                || (
+                  resource.data.status == 'open_needs_opening'
+                  && resource.data.get('allowBypassOpening', false) == true
+                )
+              )
+              && request.resource.data.status == 'pending_approval'
+            )
+          )
+          && (
+            !('openingNote' in request.resource.data)
+            || request.resource.data.openingNote == null
+            || (request.resource.data.openingNote is string && request.resource.data.openingNote.size() <= 400)
+          )
+          && (
+            !('closingNote' in request.resource.data)
+            || request.resource.data.closingNote == null
+            || (request.resource.data.closingNote is string && request.resource.data.closingNote.size() <= 400)
+          )
+        );
+      allow delete: if isOwner();
     }
 
     // ---------- Pengajuan Persetujuan Hapus & Edit Struk (approvalRequests/{requestId}) ----------

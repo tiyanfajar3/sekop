@@ -205,6 +205,7 @@ export interface UserProfile {
   resetCompletedAt?: string | null;
   lastSeenAnnouncementAt?: string | null;
   bankInfo?: BankInfo | null;
+  canInputStockOpname?: boolean;
 }
 
 export interface AppSettingsDoc {
@@ -417,6 +418,76 @@ export interface StockOpnameLog {
   createdByName: string;
 }
 
+export type StockOpnameSubmissionStatus = 'pending' | 'approved' | 'rejected';
+
+export interface StockOpnameSubmission {
+  id: string;
+  date: string; // YYYY-MM-DD
+  note: string;
+  entries: StockOpnameEntry[];
+  itemCount: number;
+  shortageCount: number;
+  surplusCount: number;
+  matchedCount: number;
+  status: StockOpnameSubmissionStatus;
+  submittedByUid: string;
+  submittedByName: string;
+  submittedAt: string;
+  reviewedByUid?: string | null;
+  reviewedByName?: string | null;
+  reviewedAt?: string | null;
+  ownerNote?: string;
+  appliedLogId?: string | null;
+}
+
+export type StockOpnameSessionStatus =
+  | 'open_needs_opening'
+  | 'opening_submitted'
+  | 'pending_approval'
+  | 'approved'
+  | 'rejected';
+
+export interface StockOpnameSessionItem {
+  itemId: string;
+  itemName: string;
+  unit: StockUnit;
+  systemAtOpening: number;
+  openingQty: number | null;
+  openingNote?: string;
+  systemAtClosing: number | null;
+  closingQty: number | null;
+  closingNote?: string;
+  diff: number | null;
+}
+
+export interface StockOpnameSession {
+  id: string; // `${date}__${cashierUid}`
+  date: string; // YYYY-MM-DD
+  cashierUid: string;
+  cashierName: string;
+  status: StockOpnameSessionStatus;
+  items: StockOpnameSessionItem[];
+  itemCount: number;
+  shortageCount: number;
+  surplusCount: number;
+  matchedCount: number;
+  openingSubmittedAt?: string | null;
+  openingNote?: string;
+  closingSubmittedAt?: string | null;
+  closingNote?: string;
+  allowBypassOpening?: boolean;
+  bypassApprovedByUid?: string | null;
+  bypassApprovedByName?: string | null;
+  bypassApprovedAt?: string | null;
+  reviewedByUid?: string | null;
+  reviewedByName?: string | null;
+  reviewedAt?: string | null;
+  ownerNote?: string;
+  appliedLogId?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export type ApprovalRequestType = 'delete_transaction' | 'edit_transaction';
 
 export type ApprovalRequestStatus = 'pending' | 'approved' | 'rejected';
@@ -506,6 +577,15 @@ export type AuditAction =
   | 'stock_item.update'
   | 'stock_item.delete'
   | 'stock_opname.create'
+  | 'stock_opname.submit'
+  | 'stock_opname.approve'
+  | 'stock_opname.reject'
+  | 'stock_opname_session.open'
+  | 'stock_opname_session.opening'
+  | 'stock_opname_session.submit'
+  | 'stock_opname_session.approve'
+  | 'stock_opname_session.reject'
+  | 'stock_opname_session.bypass'
   | 'attendance.submit'
   | 'attendance_resubmitted'
   | 'attendance.approve'
@@ -523,6 +603,7 @@ export type AuditAction =
   | 'owner.unlock'
   | 'cashier.register'
   | 'cashier.update'
+  | 'cashier.stock_opname_permission'
   | 'cashier.reset_password'
   | 'cashier.reset_password_request'
   | 'kasir_note.create'

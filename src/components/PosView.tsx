@@ -18,6 +18,7 @@ import {
   Settings2,
   MessageSquareText,
   CalendarClock,
+  ClipboardList,
 } from 'lucide-react';
 import {
   CartItem,
@@ -57,6 +58,7 @@ interface PosViewProps {
   mobileCartOpen: boolean;
   setMobileCartOpen: (open: boolean) => void;
   resetSignal: number;
+  onOpenOrders?: () => void;
 }
 
 function getLocalDateInput(d: Date): string {
@@ -128,6 +130,7 @@ export function PosView({
   mobileCartOpen,
   setMobileCartOpen,
   resetSignal,
+  onOpenOrders,
 }: PosViewProps) {
   const isOwner = Boolean(
     userProfile && userProfile.isActive && userProfile.role === 'owner'
@@ -858,15 +861,27 @@ export function PosView({
         {/* Search & Category toolbar */}
         <div className="flex flex-col gap-3">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <h1 className="font-display text-2xl font-bold tracking-tight text-[#111827]">
-                Kasir Sekop
-              </h1>
-              <p className="mt-0.5 text-xs text-[#6B7280] tabular-nums">
-                {filteredMenu.length} menu ditampilkan
-                <span aria-hidden="true"> · </span>
-                {menuItems.filter((m) => m.available).length} tersedia
-              </p>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h1 className="font-display text-2xl font-bold tracking-tight text-[#111827]">
+                  Kasir Sekop
+                </h1>
+                <p className="mt-0.5 text-xs text-[#6B7280] tabular-nums">
+                  {filteredMenu.length} menu ditampilkan
+                  <span aria-hidden="true"> · </span>
+                  {menuItems.filter((m) => m.available).length} tersedia
+                </p>
+              </div>
+              {!isOwner && onOpenOrders && (
+                <button
+                  type="button"
+                  onClick={onOpenOrders}
+                  className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-[#E5E7EB] bg-white px-3 text-xs font-semibold text-[#374151] transition-colors hover:border-[#0F766E]/40 hover:bg-[#F0FDFA] hover:text-[#0F766E] active:scale-[0.98]"
+                >
+                  <ClipboardList className="h-4 w-4 text-[#0F766E]" />
+                  <span>Pesanan</span>
+                </button>
+              )}
             </div>
 
             <div className="relative w-full sm:max-w-xs">
