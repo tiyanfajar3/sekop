@@ -481,7 +481,21 @@ service cloud.firestore {
     // kecuali Owner memberi allowBypassOpening == true.
     // Stok master stockItems hanya berubah saat Owner menyetujui ('approved').
     match /stockOpnameSessions/{sessionId} {
-      allow read: if isOwner()
+      allow get: if isOwner()
+        || (
+          isKasirOrOwner()
+          && (
+            (
+              resource == null
+              && sessionId.size() == 12 + request.auth.uid.size()
+              && sessionId[0:10].matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+              && sessionId[10:12] == '__'
+              && sessionId[12:sessionId.size()] == request.auth.uid
+            )
+            || (resource != null && resource.data.cashierUid == request.auth.uid)
+          )
+        );
+      allow list: if isOwner()
         || (isKasirOrOwner() && resource.data.cashierUid == request.auth.uid);
       allow create: if isOwner()
         || (

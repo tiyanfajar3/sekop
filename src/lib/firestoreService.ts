@@ -4675,6 +4675,35 @@ export function subscribeMyStockOpnameSessions(
   );
 }
 
+function extractRawFirestoreError(error: unknown): {
+  code: string;
+  message: string;
+  isPermissionDenied: boolean;
+} {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : '';
+  const message = error instanceof Error ? error.message : String(error);
+  const isPermissionDenied =
+    code === 'permission-denied' ||
+    message.includes('Missing or insufficient permissions');
+  return { code, message, isPermissionDenied };
+}
+
+function throwRawStockFirestoreError(
+  step: string,
+  path: string,
+  error: unknown,
+  op: OperationType,
+  extraDetail?: string
+): never {
+  const { code, message } = extractRawFirestoreError(error);
+  logAndExtract(error, op, path);
+  const detail = `Gagal ${step} (${path}) [${code || 'unknown'}]: ${message}`;
+  throw new Error(extraDetail ? `${detail} | ${extraDetail}` : detail);
+}
+
 export async function openStockOpnameSessionDoc(
   date: string,
   actor: UserProfile | null | undefined
@@ -4690,7 +4719,10 @@ export async function openStockOpnameSessionDoc(
   }
 
   const sessionId = buildStockOpnameSessionId(date, actor.uid);
+  const sessionPath = `${COLLECTIONS.STOCK_OPNAME_SESSIONS}/${sessionId}`;
   const sessionRef = doc(db, COLLECTIONS.STOCK_OPNAME_SESSIONS, sessionId);
+
+  let getDocErrorDetail: string | null = null;
   try {
     const existing = await getDoc(sessionRef);
     if (existing.exists()) {
@@ -4699,43 +4731,58 @@ export async function openStockOpnameSessionDoc(
         existing.data() as Partial<StockOpnameSession>
       );
     }
+  } catch (error) {
+    const { code, message, isPermissionDenied } = extractRawFirestoreError(error);
+    if (isPermissionDenied) {
+      // Dokumen mungkin belum ada dan rules lama menolak getDoc saat resource == null;
+      // lanjutkan ke setDoc agar error sebenarnya (jika ada) tetap terlihat jelas.
+      console.warn(`getDoc ${sessionPath} returned ${code || 'permission-denied'}: ${message}`);
+      getDocErrorDetail = `getDoc ${sessionPath} [${code || 'permission-denied'}]: ${message}`;
+    } else {
+      throwRawStockFirestoreError('getDoc', sessionPath, error, OperationType.GET);
+    }
+  }
 
-    const nowIso = new Date().toISOString();
-    const cashierName = (actor.name || actor.email || 'Kasir').trim().slice(0, 120);
-    const session: StockOpnameSession = {
-      id: sessionId,
-      date,
-      cashierUid: actor.uid,
-      cashierName,
-      status: 'open_needs_opening',
-      items: [],
-      itemCount: 0,
-      shortageCount: 0,
-      surplusCount: 0,
-      matchedCount: 0,
-      openingSubmittedAt: null,
-      openingNote: '',
-      closingSubmittedAt: null,
-      closingNote: '',
-      allowBypassOpening: false,
-      bypassApprovedByUid: null,
-      bypassApprovedByName: null,
-      bypassApprovedAt: null,
-      reviewedByUid: null,
-      reviewedByName: null,
-      reviewedAt: null,
-      ownerNote: '',
-      appliedLogId: null,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    };
+  const nowIso = new Date().toISOString();
+  const cashierName = (actor.name || actor.email || 'Kasir').trim().slice(0, 120) || 'Kasir';
+  const session: StockOpnameSession = {
+    id: sessionId,
+    date,
+    cashierUid: actor.uid,
+    cashierName,
+    status: 'open_needs_opening',
+    items: [],
+    itemCount: 0,
+    shortageCount: 0,
+    surplusCount: 0,
+    matchedCount: 0,
+    openingSubmittedAt: null,
+    openingNote: '',
+    closingSubmittedAt: null,
+    closingNote: '',
+    allowBypassOpening: false,
+    bypassApprovedByUid: null,
+    bypassApprovedByName: null,
+    bypassApprovedAt: null,
+    reviewedByUid: null,
+    reviewedByName: null,
+    reviewedAt: null,
+    ownerNote: '',
+    appliedLogId: null,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  try {
     await setDoc(sessionRef, session);
     return session;
   } catch (error) {
-    throwStockPermissionMessage(
+    throwRawStockFirestoreError(
+      'setDoc',
+      sessionPath,
       error,
       OperationType.CREATE,
-      `${COLLECTIONS.STOCK_OPNAME_SESSIONS}/${sessionId}`
+      getDocErrorDetail ?? undefined
     );
   }
 }
@@ -4756,99 +4803,97 @@ export async function submitOpeningOpnameSessionDoc(
     throw new Error('Isi minimal 1 item Opname Datang sebelum menyimpan.');
   }
 
+  const sessionPath = `${COLLECTIONS.STOCK_OPNAME_SESSIONS}/${sessionId}`;
   const sessionRef = doc(db, COLLECTIONS.STOCK_OPNAME_SESSIONS, sessionId);
+
+  let existing: StockOpnameSession;
   try {
     const snap = await getDoc(sessionRef);
     if (!snap.exists()) {
       throw new Error('Sesi shift opname tidak ditemukan. Buka sesi terlebih dahulu.');
     }
-    const existing = normalizeStockOpnameSession(
+    existing = normalizeStockOpnameSession(
       snap.id,
       snap.data() as Partial<StockOpnameSession>
     );
-    if (actor.role === 'kasir' && existing.cashierUid !== actor.uid) {
-      throw new Error('Anda tidak memiliki akses mengubah sesi shift kasir lain.');
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('tidak ditemukan')) {
+      throw error;
     }
-    if (
-      existing.status !== 'open_needs_opening' &&
-      existing.status !== 'opening_submitted'
-    ) {
-      throw new Error('Opname Datang tidak dapat diubah karena sesi sudah diajukan atau selesai.');
-    }
+    throwRawStockFirestoreError('getDoc', sessionPath, error, OperationType.GET);
+  }
 
-    const inputMap = new Map<string, StockOpnameStageItemInput>();
-    for (const entry of payload.items) {
-      if (!entry.itemId) continue;
-      inputMap.set(entry.itemId, {
-        itemId: entry.itemId,
-        qty: roundQty(entry.qty, 0),
-        note: (entry.note || '').trim().slice(0, 200),
-      });
-    }
-    if (inputMap.size === 0) {
-      throw new Error('Tidak ada item valid untuk Opname Datang.');
-    }
+  if (actor.role === 'kasir' && existing.cashierUid !== actor.uid) {
+    throw new Error('Anda tidak memiliki akses mengubah sesi shift kasir lain.');
+  }
+  if (
+    existing.status !== 'open_needs_opening' &&
+    existing.status !== 'opening_submitted'
+  ) {
+    throw new Error('Opname Datang tidak dapat diubah karena sesi sudah diajukan atau selesai.');
+  }
 
-    const stockById = new Map(stockItemsSnapshot.map((s) => [s.id, s]));
-    const existingItemMap = new Map(existing.items.map((it) => [it.itemId, it]));
-    const mergedItems: StockOpnameSessionItem[] = [];
+  const inputMap = new Map<string, StockOpnameStageItemInput>();
+  for (const entry of payload.items) {
+    if (!entry.itemId) continue;
+    inputMap.set(entry.itemId, {
+      itemId: entry.itemId,
+      qty: roundQty(entry.qty, 0),
+      note: (entry.note || '').trim().slice(0, 200),
+    });
+  }
+  if (inputMap.size === 0) {
+    throw new Error('Tidak ada item valid untuk Opname Datang.');
+  }
 
-    for (const [itemId, input] of inputMap.entries()) {
-      const live = stockById.get(itemId);
-      const prev = existingItemMap.get(itemId);
-      const sysOpening = live
-        ? roundQty(live.currentStock, 0)
-        : prev?.systemAtOpening ?? 0;
-      const itemName = (live?.name || prev?.itemName || 'Item Stok').trim().slice(0, 120);
-      const unit = normalizeStockUnit(live?.unit ?? prev?.unit);
-      mergedItems.push({
-        itemId,
-        itemName,
-        unit,
-        systemAtOpening: sysOpening,
-        openingQty: input.qty,
-        ...(input.note ? { openingNote: input.note } : {}),
-        systemAtClosing: prev?.systemAtClosing ?? null,
-        closingQty: prev?.closingQty ?? null,
-        ...(prev?.closingNote ? { closingNote: prev.closingNote } : {}),
-        diff: null,
-      });
-    }
+  const stockById = new Map(stockItemsSnapshot.map((s) => [s.id, s]));
+  const existingItemMap = new Map(existing.items.map((it) => [it.itemId, it]));
+  const mergedItems: StockOpnameSessionItem[] = [];
 
-    const nowIso = new Date().toISOString();
-    const cleanOpeningNote = (payload.note || '').trim().slice(0, 400);
-    const updatedFields = {
-      status: 'opening_submitted' as StockOpnameSessionStatus,
-      items: mergedItems,
-      itemCount: mergedItems.length,
-      shortageCount: 0,
-      surplusCount: 0,
-      matchedCount: 0,
-      openingSubmittedAt: nowIso,
-      openingNote: cleanOpeningNote,
-      updatedAt: nowIso,
-    };
+  for (const [itemId, input] of inputMap.entries()) {
+    const live = stockById.get(itemId);
+    const prev = existingItemMap.get(itemId);
+    const sysOpening = live
+      ? roundQty(live.currentStock, 0)
+      : prev?.systemAtOpening ?? 0;
+    const itemName = (live?.name || prev?.itemName || 'Item Stok').trim().slice(0, 120);
+    const unit = normalizeStockUnit(live?.unit ?? prev?.unit);
+    mergedItems.push({
+      itemId,
+      itemName,
+      unit,
+      systemAtOpening: sysOpening,
+      openingQty: input.qty,
+      ...(input.note ? { openingNote: input.note } : {}),
+      systemAtClosing: prev?.systemAtClosing ?? null,
+      closingQty: prev?.closingQty ?? null,
+      ...(prev?.closingNote ? { closingNote: prev.closingNote } : {}),
+      diff: null,
+    });
+  }
 
+  const nowIso = new Date().toISOString();
+  const cleanOpeningNote = (payload.note || '').trim().slice(0, 400);
+  const updatedFields = {
+    status: 'opening_submitted' as StockOpnameSessionStatus,
+    items: mergedItems,
+    itemCount: mergedItems.length,
+    shortageCount: 0,
+    surplusCount: 0,
+    matchedCount: 0,
+    openingSubmittedAt: nowIso,
+    openingNote: cleanOpeningNote,
+    updatedAt: nowIso,
+  };
+
+  try {
     await updateDoc(sessionRef, updatedFields);
     return {
       ...existing,
       ...updatedFields,
     };
   } catch (error) {
-    if (
-      error instanceof Error &&
-      (error.message.includes('tidak ditemukan') ||
-        error.message.includes('tidak dapat diubah') ||
-        error.message.includes('tidak memiliki akses') ||
-        error.message.includes('Menunggu izin'))
-    ) {
-      throw error;
-    }
-    throwStockPermissionMessage(
-      error,
-      OperationType.UPDATE,
-      `${COLLECTIONS.STOCK_OPNAME_SESSIONS}/${sessionId}`
-    );
+    throwRawStockFirestoreError('updateDoc', sessionPath, error, OperationType.UPDATE);
   }
 }
 
@@ -4868,123 +4913,130 @@ export async function submitClosingOpnameSessionDoc(
     throw new Error('Isi minimal 1 item Opname Pulang sebelum mengajukan.');
   }
 
+  const sessionPath = `${COLLECTIONS.STOCK_OPNAME_SESSIONS}/${sessionId}`;
   const sessionRef = doc(db, COLLECTIONS.STOCK_OPNAME_SESSIONS, sessionId);
+
+  let existing: StockOpnameSession;
   try {
     const snap = await getDoc(sessionRef);
     if (!snap.exists()) {
       throw new Error('Sesi shift opname tidak ditemukan.');
     }
-    const existing = normalizeStockOpnameSession(
+    existing = normalizeStockOpnameSession(
       snap.id,
       snap.data() as Partial<StockOpnameSession>
     );
-    if (actor.role === 'kasir' && existing.cashierUid !== actor.uid) {
-      throw new Error('Anda tidak memiliki akses mengubah sesi shift kasir lain.');
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('tidak ditemukan')) {
+      throw error;
     }
+    throwRawStockFirestoreError('getDoc', sessionPath, error, OperationType.GET);
+  }
 
-    const canSubmitClosing =
-      existing.status === 'opening_submitted' ||
-      existing.status === 'rejected' ||
-      (existing.status === 'open_needs_opening' && existing.allowBypassOpening === true);
-    if (!canSubmitClosing) {
-      throw new Error(
-        'Isi dan simpan Opname Datang terlebih dahulu sebelum mengajukan Opname Pulang (kecuali Owner memberi bypass).'
-      );
-    }
+  if (actor.role === 'kasir' && existing.cashierUid !== actor.uid) {
+    throw new Error('Anda tidak memiliki akses mengubah sesi shift kasir lain.');
+  }
 
-    const inputMap = new Map<string, StockOpnameStageItemInput>();
-    for (const entry of payload.items) {
-      if (!entry.itemId) continue;
-      inputMap.set(entry.itemId, {
-        itemId: entry.itemId,
-        qty: roundQty(entry.qty, 0),
-        note: (entry.note || '').trim().slice(0, 200),
-      });
-    }
-    if (inputMap.size === 0) {
-      throw new Error('Tidak ada item valid untuk Opname Pulang.');
-    }
+  const canSubmitClosing =
+    existing.status === 'opening_submitted' ||
+    existing.status === 'rejected' ||
+    (existing.status === 'open_needs_opening' && existing.allowBypassOpening === true);
+  if (!canSubmitClosing) {
+    throw new Error(
+      'Isi dan simpan Opname Datang terlebih dahulu sebelum mengajukan Opname Pulang (kecuali Owner memberi bypass).'
+    );
+  }
 
-    // Read latest stockItems snapshot without modifying stockItems
-    const itemIds = Array.from(inputMap.keys());
+  const inputMap = new Map<string, StockOpnameStageItemInput>();
+  for (const entry of payload.items) {
+    if (!entry.itemId) continue;
+    inputMap.set(entry.itemId, {
+      itemId: entry.itemId,
+      qty: roundQty(entry.qty, 0),
+      note: (entry.note || '').trim().slice(0, 200),
+    });
+  }
+  if (inputMap.size === 0) {
+    throw new Error('Tidak ada item valid untuk Opname Pulang.');
+  }
+
+  // Read latest stockItems snapshot without modifying stockItems
+  const itemIds = Array.from(inputMap.keys());
+  const liveMap = new Map<string, Partial<StockItem>>();
+  try {
     const liveSnaps = await Promise.all(
       itemIds.map((id) => getDoc(doc(db, COLLECTIONS.STOCK_ITEMS, id)))
     );
-    const liveMap = new Map<string, Partial<StockItem>>();
     for (let i = 0; i < itemIds.length; i += 1) {
       if (liveSnaps[i].exists()) {
         liveMap.set(itemIds[i], liveSnaps[i].data() as Partial<StockItem>);
       }
     }
+  } catch (error) {
+    throwRawStockFirestoreError(
+      'getDoc stockItems',
+      COLLECTIONS.STOCK_ITEMS,
+      error,
+      OperationType.GET
+    );
+  }
 
-    const fallbackById = new Map(stockItemsSnapshot.map((s) => [s.id, s]));
-    const existingItemMap = new Map(existing.items.map((it) => [it.itemId, it]));
-    const mergedItems: StockOpnameSessionItem[] = [];
+  const fallbackById = new Map(stockItemsSnapshot.map((s) => [s.id, s]));
+  const existingItemMap = new Map(existing.items.map((it) => [it.itemId, it]));
+  const mergedItems: StockOpnameSessionItem[] = [];
 
-    for (const itemId of itemIds) {
-      const input = inputMap.get(itemId)!;
-      const liveData = liveMap.get(itemId) || fallbackById.get(itemId);
-      const prev = existingItemMap.get(itemId);
-      const systemAtClosing = roundQty(
-        liveData?.currentStock ?? prev?.systemAtClosing ?? prev?.systemAtOpening,
-        0
-      );
-      const systemAtOpening = prev ? prev.systemAtOpening : systemAtClosing;
-      const openingQty = prev?.openingQty ?? null;
-      const closingQty = input.qty;
-      const diff = Math.round((closingQty - systemAtClosing) * 100) / 100;
-      const itemName = (liveData?.name || prev?.itemName || 'Item Stok').trim().slice(0, 120);
-      const unit = normalizeStockUnit(liveData?.unit ?? prev?.unit);
+  for (const itemId of itemIds) {
+    const input = inputMap.get(itemId)!;
+    const liveData = liveMap.get(itemId) || fallbackById.get(itemId);
+    const prev = existingItemMap.get(itemId);
+    const systemAtClosing = roundQty(
+      liveData?.currentStock ?? prev?.systemAtClosing ?? prev?.systemAtOpening,
+      0
+    );
+    const systemAtOpening = prev ? prev.systemAtOpening : systemAtClosing;
+    const openingQty = prev?.openingQty ?? null;
+    const closingQty = input.qty;
+    const diff = Math.round((closingQty - systemAtClosing) * 100) / 100;
+    const itemName = (liveData?.name || prev?.itemName || 'Item Stok').trim().slice(0, 120);
+    const unit = normalizeStockUnit(liveData?.unit ?? prev?.unit);
 
-      mergedItems.push({
-        itemId,
-        itemName,
-        unit,
-        systemAtOpening,
-        openingQty,
-        ...(prev?.openingNote ? { openingNote: prev.openingNote } : {}),
-        systemAtClosing,
-        closingQty,
-        ...(input.note ? { closingNote: input.note } : {}),
-        diff,
-      });
-    }
+    mergedItems.push({
+      itemId,
+      itemName,
+      unit,
+      systemAtOpening,
+      openingQty,
+      ...(prev?.openingNote ? { openingNote: prev.openingNote } : {}),
+      systemAtClosing,
+      closingQty,
+      ...(input.note ? { closingNote: input.note } : {}),
+      diff,
+    });
+  }
 
-    const { shortageCount, surplusCount, matchedCount } = computeSessionCounts(mergedItems);
-    const nowIso = new Date().toISOString();
-    const cleanClosingNote = (payload.note || '').trim().slice(0, 400);
-    const updatedFields = {
-      status: 'pending_approval' as StockOpnameSessionStatus,
-      items: mergedItems,
-      itemCount: mergedItems.length,
-      shortageCount,
-      surplusCount,
-      matchedCount,
-      closingSubmittedAt: nowIso,
-      closingNote: cleanClosingNote,
-      updatedAt: nowIso,
-    };
+  const { shortageCount, surplusCount, matchedCount } = computeSessionCounts(mergedItems);
+  const nowIso = new Date().toISOString();
+  const cleanClosingNote = (payload.note || '').trim().slice(0, 400);
+  const updatedFields = {
+    status: 'pending_approval' as StockOpnameSessionStatus,
+    items: mergedItems,
+    itemCount: mergedItems.length,
+    shortageCount,
+    surplusCount,
+    matchedCount,
+    closingSubmittedAt: nowIso,
+    closingNote: cleanClosingNote,
+    updatedAt: nowIso,
+  };
 
+  try {
     await updateDoc(sessionRef, updatedFields);
     return {
       ...existing,
       ...updatedFields,
     };
   } catch (error) {
-    if (
-      error instanceof Error &&
-      (error.message.includes('tidak ditemukan') ||
-        error.message.includes('Opname Datang terlebih dahulu') ||
-        error.message.includes('tidak memiliki akses') ||
-        error.message.includes('Menunggu izin'))
-    ) {
-      throw error;
-    }
-    throwStockPermissionMessage(
-      error,
-      OperationType.UPDATE,
-      `${COLLECTIONS.STOCK_OPNAME_SESSIONS}/${sessionId}`
-    );
+    throwRawStockFirestoreError('updateDoc', sessionPath, error, OperationType.UPDATE);
   }
 }
 
@@ -5048,10 +5100,11 @@ export async function grantBypassOpeningOpnameSessionDoc(
     ) {
       throw error;
     }
-    throwStockPermissionMessage(
+    throwRawStockFirestoreError(
+      'runTransaction (bypass)',
+      `${COLLECTIONS.STOCK_OPNAME_SESSIONS}/${sessionId}`,
       error,
-      OperationType.UPDATE,
-      `${COLLECTIONS.STOCK_OPNAME_SESSIONS}/${sessionId}`
+      OperationType.UPDATE
     );
   }
 }
@@ -5259,10 +5312,11 @@ export async function approveStockOpnameSessionAtomic(
     ) {
       throw error;
     }
-    throwStockPermissionMessage(
+    throwRawStockFirestoreError(
+      'runTransaction (approve)',
+      `${COLLECTIONS.STOCK_OPNAME_SESSIONS}/${sessionId}`,
       error,
-      OperationType.WRITE,
-      `${COLLECTIONS.STOCK_OPNAME_SESSIONS}/${sessionId}`
+      OperationType.WRITE
     );
   }
 }
@@ -5331,10 +5385,11 @@ export async function rejectStockOpnameSessionDoc(
     ) {
       throw error;
     }
-    throwStockPermissionMessage(
+    throwRawStockFirestoreError(
+      'runTransaction (reject)',
+      `${COLLECTIONS.STOCK_OPNAME_SESSIONS}/${sessionId}`,
       error,
-      OperationType.UPDATE,
-      `${COLLECTIONS.STOCK_OPNAME_SESSIONS}/${sessionId}`
+      OperationType.UPDATE
     );
   }
 }
@@ -5347,10 +5402,11 @@ export async function deleteStockOpnameSessionDoc(
   try {
     await deleteDoc(doc(db, COLLECTIONS.STOCK_OPNAME_SESSIONS, sessionId));
   } catch (error) {
-    throwStockPermissionMessage(
+    throwRawStockFirestoreError(
+      'deleteDoc',
+      `${COLLECTIONS.STOCK_OPNAME_SESSIONS}/${sessionId}`,
       error,
-      OperationType.DELETE,
-      `${COLLECTIONS.STOCK_OPNAME_SESSIONS}/${sessionId}`
+      OperationType.DELETE
     );
   }
 }

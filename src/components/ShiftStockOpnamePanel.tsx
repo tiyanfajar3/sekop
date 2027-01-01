@@ -101,6 +101,7 @@ function getSessionStatusMeta(status: StockOpnameSessionStatus) {
 
 interface KasirShiftOpnameWizardProps {
   stockItems: StockItem[];
+  stockItemsError?: string | null;
   sessions: StockOpnameSession[];
   userProfile: UserProfile;
   requestedDate?: string | null;
@@ -114,6 +115,7 @@ type WizardStep = 'opening' | 'closing';
 
 export function KasirShiftOpnameWizard({
   stockItems,
+  stockItemsError = null,
   sessions,
   userProfile,
   requestedDate,
@@ -416,17 +418,32 @@ export function KasirShiftOpnameWizard({
         )}
       </div>
 
-      {/* Empty Stock Items */}
+      {/* Empty Stock Items or stockItems Error */}
       {stockItems.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-[#D1D5DB] bg-white px-4 py-12 text-center">
-          <ClipboardCheck className="mx-auto mb-2.5 h-8 w-8 text-[#9CA3AF]" />
-          <p className="text-sm font-semibold text-[#111827]">
-            Belum ada item stok untuk dihitung
-          </p>
-          <p className="mt-1 text-xs text-[#6B7280]">
-            Minta Owner menambahkan master item stok terlebih dahulu sebelum membuka sesi shift.
-          </p>
-        </div>
+        stockItemsError ? (
+          <div className="rounded-2xl border border-[#FECACA] bg-[#FEF2F2] px-4 py-8 text-center">
+            <AlertCircle className="mx-auto mb-2.5 h-8 w-8 text-[#B91C1C]" />
+            <p className="text-sm font-bold text-[#991B1B]">
+              Gagal memuat daftar item stok (stockItems)
+            </p>
+            <p
+              className="mx-auto mt-2 max-w-xl break-words rounded-lg border border-[#FECACA] bg-white px-3 py-2 font-mono text-[11px] text-[#7F1D1D]"
+              role="alert"
+            >
+              {stockItemsError}
+            </p>
+          </div>
+        ) : (
+          <div className="rounded-2xl border border-dashed border-[#D1D5DB] bg-white px-4 py-12 text-center">
+            <ClipboardCheck className="mx-auto mb-2.5 h-8 w-8 text-[#9CA3AF]" />
+            <p className="text-sm font-semibold text-[#111827]">
+              Belum ada item stok untuk dihitung
+            </p>
+            <p className="mt-1 text-xs text-[#6B7280]">
+              Minta Owner menambahkan master item stok terlebih dahulu sebelum membuka sesi shift.
+            </p>
+          </div>
+        )
       ) : !activeSession ? (
         /* Open Shift Session CTA */
         <div className="rounded-2xl border border-[#CCFBF1] bg-[#F0FDFA] px-5 py-10 text-center">
@@ -439,8 +456,19 @@ export function KasirShiftOpnameWizard({
           <p className="mx-auto mt-1.5 max-w-md text-xs text-[#374151] sm:text-sm">
             Opname Kasir terdiri dari 2 tahap: <strong>Opname Datang</strong> saat mulai shift dan <strong>Opname Pulang</strong> sebelum tutup shift. Stok master tidak berubah sampai disetujui Owner.
           </p>
+          {stockItemsError && (
+            <p
+              className="mx-auto mt-3 max-w-xl break-words rounded-lg border border-[#FCD34D] bg-[#FFFBEB] px-3 py-2 text-left font-mono text-[11px] text-[#92400E]"
+              role="alert"
+            >
+              Peringatan stockItems: {stockItemsError}
+            </p>
+          )}
           {errorMsg && (
-            <p className="mt-3 text-xs font-semibold text-[#B91C1C]" role="alert">
+            <p
+              className="mx-auto mt-3 max-w-xl break-words rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-left font-mono text-[11px] text-[#991B1B]"
+              role="alert"
+            >
               {errorMsg}
             </p>
           )}
@@ -727,7 +755,7 @@ export function KasirShiftOpnameWizard({
                   className="flex items-center gap-2 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-4 py-2.5 text-xs font-semibold text-[#B91C1C]"
                 >
                   <AlertCircle className="h-4 w-4 shrink-0" />
-                  <span>{errorMsg}</span>
+                  <span className="min-w-0 break-words font-mono text-[11px]">{errorMsg}</span>
                 </div>
               )}
 
@@ -923,7 +951,7 @@ export function KasirShiftOpnameWizard({
                       className="flex items-center gap-2 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-4 py-2.5 text-xs font-semibold text-[#B91C1C]"
                     >
                       <AlertCircle className="h-4 w-4 shrink-0" />
-                      <span>{errorMsg}</span>
+                      <span className="min-w-0 break-words font-mono text-[11px]">{errorMsg}</span>
                     </div>
                   )}
 

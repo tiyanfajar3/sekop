@@ -798,7 +798,23 @@ export default function App() {
               setStockItems(items);
               clearSyncError('stockItems', fromCache);
             },
-            onError: (error) => recordSyncError('stockItems', error),
+            onError: (error, rawMsg) => {
+              const code =
+                typeof error === 'object' && error !== null && 'code' in error
+                  ? String((error as { code?: unknown }).code || '')
+                  : '';
+              const detail = `[${code || 'unknown'}] ${rawMsg || (error instanceof Error ? error.message : String(error))}`;
+              setSyncErrors((prev) => ({
+                ...prev,
+                stockItems: {
+                  message: `stockItems: ${detail}`,
+                  isPermissionDenied: isPermissionError(error),
+                },
+              }));
+              if (!navigator.onLine) {
+                setConnectionStatus('offline');
+              }
+            },
           })
         : () => {};
 
@@ -820,7 +836,15 @@ export default function App() {
               setStockOpnameSessions(items);
               clearSyncError('stockOpnameSessions', fromCache);
             },
-            onError: (error) => recordSyncError('stockOpnameSessions', error),
+            onError: (error) => {
+              // Jangan tampilkan banner "Izin koleksi Stock Opname belum aktif" hanya karena
+              // listener awal stockOpnameSessions mengembalikan permission-denied.
+              if (isPermissionError(error)) {
+                console.warn('Initial stockOpnameSessions listener permission-denied:', error);
+                return;
+              }
+              recordSyncError('stockOpnameSessions', error);
+            },
           })
         : () => {};
 
@@ -4165,6 +4189,7 @@ export default function App() {
                 isOwnerRole ? handleToggleCashierStockOpnamePermission : undefined
               }
               stockOpnameSessions={stockOpnameSessions}
+              stockItemsError={syncErrors.stockItems?.message ?? null}
               onOpenShiftSession={handleOpenShiftSession}
               onSubmitShiftOpening={handleSubmitShiftOpening}
               onSubmitShiftClosing={handleSubmitShiftClosing}

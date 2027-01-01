@@ -68,6 +68,7 @@ interface StockOpnameViewProps {
     enabled: boolean
   ) => Promise<void>;
   stockOpnameSessions?: StockOpnameSession[];
+  stockItemsError?: string | null;
   onOpenShiftSession?: (date: string) => Promise<StockOpnameSession>;
   onSubmitShiftOpening?: (sessionId: string, payload: StockOpnameStagePayload) => Promise<void>;
   onSubmitShiftClosing?: (sessionId: string, payload: StockOpnameStagePayload) => Promise<void>;
@@ -138,6 +139,7 @@ export function StockOpnameView({
   cashierUsers = [],
   onToggleCashierStockOpnamePermission,
   stockOpnameSessions = [],
+  stockItemsError = null,
   onOpenShiftSession,
   onSubmitShiftOpening,
   onSubmitShiftClosing,
@@ -1259,6 +1261,7 @@ export function StockOpnameView({
             onSubmitShiftClosing ? (
             <KasirShiftOpnameWizard
               stockItems={stockItems}
+              stockItemsError={stockItemsError}
               sessions={visibleSessions}
               userProfile={userProfile}
               requestedDate={requestedShiftDate}
