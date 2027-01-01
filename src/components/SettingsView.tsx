@@ -129,6 +129,7 @@ const ACTION_LABELS: Record<AuditAction, { label: string; group: string; badge: 
   'attendance_record.delete': { label: 'Hapus Upah', group: 'Absensi & Upah', badge: 'bg-[#FEF2F2] text-[#B91C1C]' },
   'settings.attendance': { label: 'Atur Jam Absen', group: 'Pengaturan', badge: 'bg-[#F5F3FF] text-[#6D28D9]' },
   'settings.security': { label: 'Atur Kunci Layar', group: 'Pengaturan', badge: 'bg-[#F5F3FF] text-[#6D28D9]' },
+  'settings.incentive': { label: 'Atur Insentif Cup', group: 'Pengaturan', badge: 'bg-[#F0FDFA] text-[#0F766E]' },
   'settings.wages': { label: 'Atur Upah Default', group: 'Pengaturan', badge: 'bg-[#F5F3FF] text-[#6D28D9]' },
   'settings.qris': { label: 'Atur QRIS', group: 'Pengaturan', badge: 'bg-[#F5F3FF] text-[#6D28D9]' },
   'settings.paper': { label: 'Ukuran Kertas', group: 'Pengaturan', badge: 'bg-[#F3F4F6] text-[#374151]' },

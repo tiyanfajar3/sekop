@@ -27,6 +27,7 @@ import {
   X,
   ClipboardCheck,
   History,
+  CupSoda,
 } from 'lucide-react';
 import {
   AnnouncementItem,
@@ -46,6 +47,7 @@ import {
   EmployeeAttendance,
   EmployeeItem,
   EmployeeWageSettings,
+  IncentiveSettings,
   KasirNote,
   MenuItem,
   OwnerNote,
@@ -158,6 +160,9 @@ import {
   subscribeMyKasirNotes,
   subscribeOwnerNotes,
   subscribeSecuritySettings,
+  subscribeIncentiveSettings,
+  createDefaultIncentiveSettings,
+  saveIncentiveSettingsDoc,
   subscribeTransactions,
   subscribeUserProfile,
   subscribeWalletMutations,
@@ -243,6 +248,7 @@ import { CashierWalletView } from './components/CashierWalletView';
 import { StockOpnameView, type StockSubTab } from './components/StockOpnameView';
 import { ReportView } from './components/ReportView';
 import { EmployeeView } from './components/EmployeeView';
+import { IncentiveCupView } from './components/IncentiveCupView';
 import { SettingsView } from './components/SettingsView';
 import { KasirSettingsView } from './components/KasirSettingsView';
 import { OwnerLockScreen } from './components/OwnerLockScreen';
@@ -315,6 +321,9 @@ export default function App() {
   );
   const [securitySettings, setSecuritySettings] = useState<SecuritySettings>(() =>
     loadSecuritySettings()
+  );
+  const [incentiveSettings, setIncentiveSettings] = useState<IncentiveSettings>(() =>
+    createDefaultIncentiveSettings()
   );
   const [isOwnerLocked, setIsOwnerLocked] = useState(false);
   const [attendanceSubmissions, setAttendanceSubmissions] = useState<AttendanceSubmission[]>([]);
@@ -1105,6 +1114,16 @@ export default function App() {
       (error) => recordSyncError('settings/security', error)
     );
 
+    const unsubIncentiveSettings = subscribeIncentiveSettings(
+      (settings, fromCache) => {
+        if (settings) {
+          setIncentiveSettings(settings);
+        }
+        clearSyncError('settings/incentive', fromCache);
+      },
+      (error) => recordSyncError('settings/incentive', error)
+    );
+
     return () => {
       unsubWallets();
       unsubMutations();
@@ -1123,6 +1142,7 @@ export default function App() {
       unsubKasirNotes();
       unsubAuditLogs();
       unsubSecuritySettings();
+      unsubIncentiveSettings();
     };
   }, [uid, isOwnerRole]);
 
@@ -3387,6 +3407,26 @@ export default function App() {
     showToast('Pengaturan kunci layar disimpan');
   };
 
+  const handleSaveIncentiveSettings = async (
+    next: Pick<
+      IncentiveSettings,
+      'enabled' | 'startTime' | 'endTime' | 'ratePerCup' | 'excludedCategories'
+    >
+  ): Promise<void> => {
+    if (!ensureOwnerWritable()) {
+      throw new Error('Aksi ini hanya dapat dilakukan oleh akun Owner.');
+    }
+    const saved = await saveIncentiveSettingsDoc(next, userProfile);
+    setIncentiveSettings(saved);
+    void logAuditEvent(userProfile, {
+      action: 'settings.incentive',
+      targetType: 'settings',
+      targetId: 'incentive',
+      summary: `Pengaturan insentif cup: ${saved.enabled ? 'Aktif' : 'Nonaktif'} (${saved.startTime}–${saved.endTime} WIB, Rp ${saved.ratePerCup.toLocaleString('id-ID')}/cup, ${saved.excludedCategories.length} kategori dikecualikan)`,
+    });
+    showToast('Pengaturan Insentif Cup disimpan');
+  };
+
   const handleLockOwnerNow = () => {
     if (!ensureOwnerWritable()) return;
     setIsOwnerLocked(true);
@@ -3530,6 +3570,7 @@ export default function App() {
       items: [
         { key: 'stok', tab: 'stok', label: 'Stock Opname', icon: Package },
         { key: 'karyawan', tab: 'karyawan', label: 'Karyawan', icon: Users },
+        { key: 'insentif', tab: 'insentif', label: 'Insentif Cup', icon: CupSoda },
         { key: 'pengaturan', tab: 'pengaturan', label: 'Pengaturan', icon: Settings },
       ],
     },
@@ -4244,6 +4285,20 @@ export default function App() {
             onDeleteSubmission={handleDeleteSubmission}
           />
         )}
+
+        {activeTab === 'insentif' &&
+          (isOwnerRole ? (
+            <IncentiveCupView
+              transactions={transactions}
+              categories={categories}
+              menuItems={menuItems}
+              cashierUsers={cashierUsers}
+              settings={incentiveSettings}
+              onSaveSettings={handleSaveIncentiveSettings}
+            />
+          ) : (
+            <OwnerAccessDenied featureName="Insentif Cup" userProfile={userProfile} />
+          ))}
 
         {activeTab === 'pengaturan' &&
           (isOwnerRole ? (

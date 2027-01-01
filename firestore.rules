@@ -730,11 +730,11 @@ service cloud.firestore {
       allow delete: if isOwner();
     }
 
-    // ---------- Pengaturan Aplikasi (settings/app, settings/attendance, settings/security) ----------
-    // settings/security khusus Owner. Pengaturan lain dapat dibaca staf aktif.
+    // ---------- Pengaturan Aplikasi (settings/app, settings/attendance, settings/security, settings/incentive) ----------
+    // settings/security dan settings/incentive khusus Owner. Pengaturan lain dapat dibaca staf aktif.
     // Hanya Owner yang boleh mengubah seluruh pengaturan.
     match /settings/{settingId} {
-      allow read: if settingId == 'security' ? isOwner() : isKasirOrOwner();
+      allow read: if settingId in ['security', 'incentive'] ? isOwner() : isKasirOrOwner();
       allow create, update, delete: if isOwner();
     }
 

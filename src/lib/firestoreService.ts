@@ -41,6 +41,7 @@ import {
   CategoryItem,
   EmployeeAttendance,
   EmployeeItem,
+  IncentiveSettings,
   KasirNote,
   KasirNotePriority,
   KasirNoteTarget,
@@ -113,6 +114,7 @@ export const COLLECTIONS = {
 export const APP_SETTINGS_DOC_ID = 'app';
 export const ATTENDANCE_SETTINGS_DOC_ID = 'attendance';
 export const SECURITY_SETTINGS_DOC_ID = 'security';
+export const INCENTIVE_SETTINGS_DOC_ID = 'incentive';
 
 export interface SnapshotCallbacks<T> {
   onData: (items: T[], fromCache: boolean) => void;
@@ -2809,6 +2811,139 @@ export async function saveSecuritySettingsDoc(
     }
     logAndExtract(error, OperationType.WRITE, path);
     throw error;
+  }
+}
+
+// ---------- Owner-only Cup Incentive Settings (settings/incentive) ----------
+
+export function createDefaultIncentiveSettings(): IncentiveSettings {
+  return {
+    enabled: true,
+    startTime: '12:00',
+    endTime: '19:00',
+    ratePerCup: 1000,
+    excludedCategories: [],
+    hasCustomExclusions: false,
+  };
+}
+
+function normalizeTimeHHmm(raw: unknown, fallback: string): string {
+  if (typeof raw !== 'string') return fallback;
+  const trimmed = raw.trim();
+  return /^\d{2}:\d{2}$/.test(trimmed) ? trimmed : fallback;
+}
+
+export function normalizeIncentiveSettings(
+  raw: Partial<IncentiveSettings> | null | undefined
+): IncentiveSettings {
+  const defaults = createDefaultIncentiveSettings();
+  if (!raw || typeof raw !== 'object') return defaults;
+
+  const rate = Number(raw.ratePerCup);
+  const cleanRate = Number.isFinite(rate) && rate >= 0 ? Math.round(rate) : defaults.ratePerCup;
+
+  const hasCustom =
+    raw.hasCustomExclusions === true || Array.isArray(raw.excludedCategories);
+  const excludedCategories = Array.isArray(raw.excludedCategories)
+    ? Array.from(
+        new Set(
+          raw.excludedCategories
+            .filter((item): item is string => typeof item === 'string')
+            .map((item) => item.trim())
+            .filter(Boolean)
+        )
+      )
+    : [];
+
+  return {
+    enabled: typeof raw.enabled === 'boolean' ? raw.enabled : defaults.enabled,
+    startTime: normalizeTimeHHmm(raw.startTime, defaults.startTime),
+    endTime: normalizeTimeHHmm(raw.endTime, defaults.endTime),
+    ratePerCup: cleanRate,
+    excludedCategories,
+    hasCustomExclusions: hasCustom,
+    ...(typeof raw.updatedAt === 'string' ? { updatedAt: raw.updatedAt } : {}),
+    ...(typeof raw.updatedByUid === 'string' ? { updatedByUid: raw.updatedByUid } : {}),
+    ...(typeof raw.updatedByName === 'string' ? { updatedByName: raw.updatedByName } : {}),
+  };
+}
+
+export function subscribeIncentiveSettings(
+  onData: (settings: IncentiveSettings | null, fromCache: boolean) => void,
+  onError: (error: unknown, message: string) => void
+): Unsubscribe {
+  const path = `${COLLECTIONS.SETTINGS}/${INCENTIVE_SETTINGS_DOC_ID}`;
+  return onSnapshot(
+    doc(db, COLLECTIONS.SETTINGS, INCENTIVE_SETTINGS_DOC_ID),
+    { includeMetadataChanges: true },
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null, snap.metadata.fromCache);
+        return;
+      }
+      const normalized = normalizeIncentiveSettings(
+        snap.data() as Partial<IncentiveSettings>
+      );
+      onData(normalized, snap.metadata.fromCache);
+    },
+    (error) => {
+      const msg = logAndExtract(error, OperationType.GET, path);
+      onError(error, msg);
+    }
+  );
+}
+
+export async function saveIncentiveSettingsDoc(
+  settings: Pick<
+    IncentiveSettings,
+    'enabled' | 'startTime' | 'endTime' | 'ratePerCup' | 'excludedCategories'
+  >,
+  actor: UserProfile | null | undefined
+): Promise<IncentiveSettings> {
+  const owner = assertActiveOwner(actor, 'mengubah pengaturan insentif cup');
+  const startTime = (settings.startTime || '').trim();
+  const endTime = (settings.endTime || '').trim();
+  if (!/^\d{2}:\d{2}$/.test(startTime) || !/^\d{2}:\d{2}$/.test(endTime)) {
+    throw new Error('Format jam mulai dan jam selesai harus HH:mm (contoh: 12:00).');
+  }
+  const rate = Number(settings.ratePerCup);
+  if (!Number.isFinite(rate) || rate < 0) {
+    throw new Error('Nominal insentif per cup harus berupa angka 0 atau lebih.');
+  }
+  const excludedCategories = Array.from(
+    new Set(
+      (settings.excludedCategories || [])
+        .map((c) => c.trim())
+        .filter(Boolean)
+    )
+  ).slice(0, 100);
+
+  const payload: IncentiveSettings = {
+    enabled: Boolean(settings.enabled),
+    startTime,
+    endTime,
+    ratePerCup: Math.round(rate),
+    excludedCategories,
+    hasCustomExclusions: true,
+    updatedAt: new Date().toISOString(),
+    updatedByUid: owner.uid,
+    updatedByName: (owner.name || owner.email || owner.uid).trim().slice(0, 120),
+  };
+
+  const path = `${COLLECTIONS.SETTINGS}/${INCENTIVE_SETTINGS_DOC_ID}`;
+  try {
+    await setDoc(doc(db, COLLECTIONS.SETTINGS, INCENTIVE_SETTINGS_DOC_ID), payload, {
+      merge: true,
+    });
+    return payload;
+  } catch (error) {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code || '')
+        : '';
+    const msg = error instanceof Error ? error.message : String(error);
+    logAndExtract(error, OperationType.WRITE, path);
+    throw new Error(`Gagal menyimpan pengaturan insentif (${path}) [${code || 'unknown'}]: ${msg}`);
   }
 }
 

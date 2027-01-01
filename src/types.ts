@@ -7,6 +7,7 @@ export type AppTab =
   | 'stok'
   | 'laporan'
   | 'karyawan'
+  | 'insentif'
   | 'pengaturan';
 
 export type PaymentMethod = 'cash' | 'qris' | 'transfer';
@@ -238,6 +239,18 @@ export interface AttendanceSettings {
 export interface SecuritySettings {
   autoLockEnabled: boolean;
   autoLockMinutes: number; // minimum 3 minutes
+  updatedAt?: string;
+  updatedByUid?: string;
+  updatedByName?: string;
+}
+
+export interface IncentiveSettings {
+  enabled: boolean;
+  startTime: string; // HH:mm WIB (default "12:00")
+  endTime: string; // HH:mm WIB (default "19:00")
+  ratePerCup: number; // default 1000
+  excludedCategories: string[];
+  hasCustomExclusions?: boolean;
   updatedAt?: string;
   updatedByUid?: string;
   updatedByName?: string;
@@ -595,6 +608,7 @@ export type AuditAction =
   | 'attendance_record.delete'
   | 'settings.attendance'
   | 'settings.security'
+  | 'settings.incentive'
   | 'settings.wages'
   | 'settings.qris'
   | 'settings.paper'
