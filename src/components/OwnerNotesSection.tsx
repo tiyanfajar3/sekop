@@ -26,6 +26,15 @@ interface OwnerNotesSectionProps {
 
 type StatusFilter = 'all' | 'open' | 'done';
 
+function formatShortNoteDate(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return new Intl.DateTimeFormat('id-ID', {
+    day: '2-digit',
+    month: 'short',
+  }).format(date);
+}
+
 export function OwnerNotesSection({
   ownerNotes,
   userProfile,
@@ -46,6 +55,9 @@ export function OwnerNotesSection({
   // Toggle status busy tracker
   const [togglingId, setTogglingId] = useState<string | null>(null);
 
+  // Read detail modal state (track by ID so live status updates reflect immediately)
+  const [detailNoteId, setDetailNoteId] = useState<string | null>(null);
+
   // Delete confirmation state
   const [deleteTarget, setDeleteTarget] = useState<OwnerNote | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -54,7 +66,7 @@ export function OwnerNotesSection({
     userProfile && userProfile.isActive && userProfile.role === 'owner'
   );
 
-  // Close modal on Escape
+  // Close add/edit modal on Escape
   useEffect(() => {
     if (!modalOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -65,6 +77,18 @@ export function OwnerNotesSection({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [modalOpen, saving]);
+
+  // Close detail modal on Escape (when no dialog is stacked on top)
+  useEffect(() => {
+    if (!detailNoteId || modalOpen || deleteTarget) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setDetailNoteId(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [detailNoteId, modalOpen, deleteTarget]);
 
   const counts = useMemo(() => {
     let openCount = 0;
@@ -153,44 +177,46 @@ export function OwnerNotesSection({
     setDeletingId(deleteTarget.id);
     try {
       await onDeleteNote(deleteTarget.id);
+      if (detailNoteId === deleteTarget.id) {
+        setDetailNoteId(null);
+      }
       setDeleteTarget(null);
     } finally {
       setDeletingId(null);
     }
   };
 
+  const detailNote = detailNoteId
+    ? ownerNotes.find((n) => n.id === detailNoteId) ?? null
+    : null;
+
   return (
     <section
-      className="rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-xs sm:p-6"
+      className="rounded-2xl border border-[#E5E7EB] bg-white p-4 shadow-xs sm:p-5"
       aria-label="Catatan Khusus Owner"
     >
-      {/* Header */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <StickyNote className="h-5 w-5 text-[#0F766E]" />
-            <h2 className="font-display text-lg font-bold tracking-tight text-[#111827]">
-              Catatan Khusus Owner
-            </h2>
-            <span className="inline-flex items-center gap-1 rounded-md border border-[#CCFBF1] bg-[#F0FDFA] px-2 py-0.5 text-[11px] font-semibold text-[#0F766E]">
-              <Lock className="h-3 w-3" />
-              Privat Owner
-            </span>
-            <span className="rounded-md bg-[#F3F4F6] px-2 py-0.5 text-[11px] font-bold text-[#374151] tabular-nums">
-              {counts.openCount} aktif · {counts.total} total
-            </span>
-          </div>
-          <p className="mt-0.5 text-xs text-[#6B7280]">
-            Pengingat pribadi operasional (belanja alat, stok kurang, atau tugas penting). Tersembunyi dari akun kasir dan terpisah dari catatan dompet.
-          </p>
+      {/* Compact Header */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <StickyNote className="h-4.5 w-4.5 shrink-0 text-[#0F766E]" />
+          <h2 className="font-display text-base font-bold tracking-tight text-[#111827] sm:text-lg">
+            Catatan Khusus Owner
+          </h2>
+          <span className="inline-flex items-center gap-1 rounded-md border border-[#CCFBF1] bg-[#F0FDFA] px-1.5 py-0.5 text-[10px] font-semibold text-[#0F766E]">
+            <Lock className="h-2.5 w-2.5" />
+            Privat Owner
+          </span>
+          <span className="rounded-md bg-[#F3F4F6] px-1.5 py-0.5 text-[11px] font-bold text-[#374151] tabular-nums">
+            {counts.openCount} aktif · {counts.total} total
+          </span>
         </div>
 
         <button
           type="button"
           onClick={openAddModal}
-          className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#0F766E] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#115E59] active:scale-[0.98]"
+          className="inline-flex min-h-[36px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#0F766E] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#115E59] active:scale-[0.98]"
         >
-          <Plus className="h-4 w-4" />
+          <Plus className="h-3.5 w-3.5" />
           <span>Tambah Catatan</span>
         </button>
       </div>
@@ -198,7 +224,7 @@ export function OwnerNotesSection({
       {/* Status Filter Tabs */}
       {ownerNotes.length > 0 && (
         <div
-          className="mt-4 inline-flex flex-wrap items-center gap-1 rounded-xl border border-[#E5E7EB] bg-[#F3F4F6] p-1"
+          className="mt-3 inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl border border-[#E5E7EB] bg-[#F3F4F6] p-0.5"
           role="tablist"
           aria-label="Filter status catatan owner"
         >
@@ -207,7 +233,7 @@ export function OwnerNotesSection({
             role="tab"
             aria-selected={statusFilter === 'all'}
             onClick={() => setStatusFilter('all')}
-            className={`min-h-[32px] rounded-lg px-3 text-xs font-semibold transition-colors ${
+            className={`min-h-[30px] rounded-lg px-2.5 text-xs font-semibold transition-colors ${
               statusFilter === 'all'
                 ? 'bg-white text-[#111827] shadow-xs'
                 : 'text-[#4B5563] hover:text-[#111827]'
@@ -220,7 +246,7 @@ export function OwnerNotesSection({
             role="tab"
             aria-selected={statusFilter === 'open'}
             onClick={() => setStatusFilter('open')}
-            className={`min-h-[32px] rounded-lg px-3 text-xs font-semibold transition-colors ${
+            className={`min-h-[30px] rounded-lg px-2.5 text-xs font-semibold transition-colors ${
               statusFilter === 'open'
                 ? 'bg-white text-[#111827] shadow-xs'
                 : 'text-[#4B5563] hover:text-[#111827]'
@@ -233,7 +259,7 @@ export function OwnerNotesSection({
             role="tab"
             aria-selected={statusFilter === 'done'}
             onClick={() => setStatusFilter('done')}
-            className={`min-h-[32px] rounded-lg px-3 text-xs font-semibold transition-colors ${
+            className={`min-h-[30px] rounded-lg px-2.5 text-xs font-semibold transition-colors ${
               statusFilter === 'done'
                 ? 'bg-white text-[#111827] shadow-xs'
                 : 'text-[#4B5563] hover:text-[#111827]'
@@ -244,124 +270,293 @@ export function OwnerNotesSection({
         </div>
       )}
 
-      {/* Notes Grid */}
+      {/* Compact Scrollable List */}
       {filteredNotes.length === 0 ? (
-        <div className="mt-4 rounded-xl border border-dashed border-[#D1D5DB] bg-[#F9FAFB] px-4 py-8 text-center">
-          <StickyNote className="mx-auto h-6 w-6 text-[#9CA3AF]" />
-          <p className="mt-2 text-sm font-semibold text-[#374151]">
+        <div className="mt-3 rounded-xl border border-dashed border-[#D1D5DB] bg-[#F9FAFB] px-4 py-5 text-center">
+          <p className="text-xs font-semibold text-[#374151]">
             {ownerNotes.length === 0
               ? 'Belum ada catatan khusus owner'
               : statusFilter === 'open'
                 ? 'Semua catatan sudah beres'
                 : 'Belum ada catatan yang ditandai selesai'}
           </p>
-          <p className="mt-0.5 text-xs text-[#6B7280]">
+          <p className="mt-0.5 text-[11px] text-[#6B7280]">
             {ownerNotes.length === 0
               ? 'Contoh: "Kekurangan sekop saat ini: capitan goreng, gelas cup 16oz, dll."'
               : 'Ganti filter status di atas untuk melihat catatan lainnya.'}
           </p>
         </div>
       ) : (
-        <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="pos-scroll mt-3 max-h-64 divide-y divide-[#F3F4F6] overflow-y-auto rounded-xl border border-[#E5E7EB] bg-white">
           {filteredNotes.map((item) => {
             const isDone = item.status === 'done';
             const isToggling = togglingId === item.id;
+            const singleLinePreview = item.content.replace(/\s+/g, ' ').trim();
             const wasEdited =
               item.updatedAt && item.createdAt && item.updatedAt !== item.createdAt;
 
             return (
-              <article
+              <div
                 key={item.id}
-                className={`flex flex-col justify-between rounded-xl border p-4 transition-colors ${
-                  isDone
-                    ? 'border-[#E5E7EB] bg-[#F9FAFB]/80 opacity-80'
-                    : 'border-[#E5E7EB] bg-[#F9FAFB]/40 hover:border-[#D1D5DB] hover:bg-white'
+                role="button"
+                tabIndex={0}
+                onClick={() => setDetailNoteId(item.id)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setDetailNoteId(item.id);
+                  }
+                }}
+                className={`group flex cursor-pointer items-center gap-2.5 px-3 py-2.5 text-left transition-colors focus-visible:bg-[#F0FDFA] focus-visible:outline-none sm:gap-3 sm:px-3.5 ${
+                  isDone ? 'bg-[#F9FAFB]/70 opacity-85 hover:bg-[#F3F4F6]/60' : 'hover:bg-[#F9FAFB]'
                 }`}
+                title="Klik untuk melihat detail lengkap catatan"
               >
-                <div>
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={isToggling}
-                        onClick={() => void handleToggleDone(item)}
-                        aria-label={isDone ? 'Tandai belum beres' : 'Tandai selesai'}
-                        title={isDone ? 'Tandai belum beres' : 'Tandai selesai / sudah dibeli'}
-                        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md border transition-colors disabled:opacity-60 ${
-                          isDone
-                            ? 'border-[#0F766E] bg-[#0F766E] text-white hover:bg-[#115E59]'
-                            : 'border-[#D1D5DB] bg-white text-transparent hover:border-[#0F766E]'
-                        }`}
-                      >
-                        {isToggling ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0F766E]" />
-                        ) : (
-                          <Check className="h-3.5 w-3.5" />
-                        )}
-                      </button>
-
-                      <span
-                        className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
-                          isDone
-                            ? 'border border-[#A7F3D0] bg-[#ECFDF5] text-[#047857]'
-                            : 'border border-[#FDE68A] bg-[#FFFBEB] text-[#92400E]'
-                        }`}
-                      >
-                        {isDone ? 'Selesai' : 'Belum Beres'}
-                      </span>
-                    </div>
-
-                    <div className="flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(item)}
-                        className="flex h-7 w-7 items-center justify-center rounded-lg text-[#6B7280] transition-colors hover:bg-[#F3F4F6] hover:text-[#111827]"
-                        aria-label="Edit catatan owner"
-                        title="Edit catatan"
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDeleteTarget(item)}
-                        disabled={deletingId === item.id}
-                        className="flex h-7 w-7 items-center justify-center rounded-lg text-[#6B7280] transition-colors hover:bg-[#FEF2F2] hover:text-[#B91C1C] disabled:opacity-50"
-                        aria-label="Hapus catatan owner"
-                        title="Hapus catatan"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  <p
-                    className={`mt-2.5 whitespace-pre-line break-words text-sm leading-relaxed ${
-                      isDone
-                        ? 'text-[#6B7280] line-through'
-                        : 'font-medium text-[#111827]'
-                    }`}
-                  >
-                    {item.content}
-                  </p>
-                </div>
-
-                <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-0.5 border-t border-[#E5E7EB] pt-2.5 text-[11px] text-[#6B7280]">
-                  <span className="font-semibold text-[#374151]">
-                    {item.createdByName}
-                  </span>
-                  <span>·</span>
-                  <span>{formatDateTime(item.createdAt)}</span>
-                  {wasEdited && (
-                    <span className="w-full text-[10px] text-[#9CA3AF]">
-                      Diperbarui oleh {item.updatedByName} · {formatDateTime(item.updatedAt)}
-                    </span>
+                {/* Status Checkbox */}
+                <button
+                  type="button"
+                  disabled={isToggling}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void handleToggleDone(item);
+                  }}
+                  aria-label={isDone ? 'Tandai belum beres' : 'Tandai selesai'}
+                  title={isDone ? 'Tandai belum beres' : 'Tandai selesai / sudah dibeli'}
+                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors disabled:opacity-60 ${
+                    isDone
+                      ? 'border-[#0F766E] bg-[#0F766E] text-white hover:bg-[#115E59]'
+                      : 'border-[#D1D5DB] bg-white text-transparent hover:border-[#0F766E]'
+                  }`}
+                >
+                  {isToggling ? (
+                    <Loader2 className="h-3 w-3 animate-spin text-[#0F766E]" />
+                  ) : (
+                    <Check className="h-3 w-3" />
                   )}
+                </button>
+
+                {/* Single-line Preview + Compact Mobile Meta */}
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <p
+                      className={`line-clamp-1 min-w-0 flex-1 text-xs sm:text-[13px] ${
+                        isDone
+                          ? 'text-[#6B7280] line-through'
+                          : 'font-medium text-[#111827]'
+                      }`}
+                    >
+                      {singleLinePreview}
+                    </p>
+                  </div>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px] text-[#6B7280] sm:hidden">
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide ${
+                        isDone
+                          ? 'border border-[#A7F3D0] bg-[#ECFDF5] text-[#047857]'
+                          : 'border border-[#FDE68A] bg-[#FFFBEB] text-[#92400E]'
+                      }`}
+                    >
+                      {isDone ? 'Selesai' : 'Belum Beres'}
+                    </span>
+                    <span className="truncate">
+                      {item.createdByName} · {formatShortNoteDate(item.createdAt)}
+                      {wasEdited ? '*' : ''}
+                    </span>
+                  </div>
                 </div>
-              </article>
+
+                {/* Status Badge (Desktop) */}
+                <span
+                  className={`hidden shrink-0 rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide sm:inline-flex ${
+                    isDone
+                      ? 'border border-[#A7F3D0] bg-[#ECFDF5] text-[#047857]'
+                      : 'border border-[#FDE68A] bg-[#FFFBEB] text-[#92400E]'
+                  }`}
+                >
+                  {isDone ? 'Selesai' : 'Belum Beres'}
+                </span>
+
+                {/* Short Creator / Date Info (Desktop) */}
+                <span className="hidden shrink-0 text-[11px] text-[#6B7280] tabular-nums md:inline-flex">
+                  {item.createdByName} · {formatShortNoteDate(item.createdAt)}
+                  {wasEdited ? '*' : ''}
+                </span>
+
+                {/* Quick Edit + Delete Icons */}
+                <div
+                  className="flex shrink-0 items-center gap-0.5"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <button
+                    type="button"
+                    onClick={() => openEditModal(item)}
+                    className="flex h-7 w-7 items-center justify-center rounded-lg text-[#6B7280] transition-colors hover:bg-[#E5E7EB]/70 hover:text-[#111827]"
+                    aria-label="Edit catatan owner"
+                    title="Edit catatan"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDeleteTarget(item)}
+                    disabled={deletingId === item.id}
+                    className="flex h-7 w-7 items-center justify-center rounded-lg text-[#6B7280] transition-colors hover:bg-[#FEF2F2] hover:text-[#B91C1C] disabled:opacity-50"
+                    aria-label="Hapus catatan owner"
+                    title="Hapus catatan"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
             );
           })}
         </div>
       )}
+
+      {/* Detail Catatan Modal (Full Content, Checklist Toggle, Edit History) */}
+      {detailNote && (() => {
+        const isDone = detailNote.status === 'done';
+        const isToggling = togglingId === detailNote.id;
+        const wasEdited =
+          detailNote.updatedAt &&
+          detailNote.createdAt &&
+          detailNote.updatedAt !== detailNote.createdAt;
+
+        return (
+          <ModalPortal>
+            <div
+              className="animate-sekop-backdrop no-print fixed inset-0 z-[999] flex items-end justify-center bg-black/50 p-2 backdrop-blur-[2px] sm:items-center sm:p-4 print:hidden"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="owner-note-detail-title"
+              onClick={() => setDetailNoteId(null)}
+            >
+              <div
+                className="animate-sekop-modal flex max-h-[85dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-xl"
+                onClick={(e) => e.stopPropagation()}
+              >
+                {/* Header */}
+                <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[#E5E7EB] px-4 py-3.5 sm:px-5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3
+                      id="owner-note-detail-title"
+                      className="font-display text-base font-bold text-[#111827] sm:text-lg"
+                    >
+                      Detail Catatan Owner
+                    </h3>
+                    <span
+                      className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                        isDone
+                          ? 'border border-[#A7F3D0] bg-[#ECFDF5] text-[#047857]'
+                          : 'border border-[#FDE68A] bg-[#FFFBEB] text-[#92400E]'
+                      }`}
+                    >
+                      {isDone ? 'Selesai' : 'Belum Beres'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setDetailNoteId(null)}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#111827]"
+                    aria-label="Tutup detail catatan"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                {/* Scrollable Body */}
+                <div className="pos-scroll flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-5">
+                  <div className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3.5">
+                    <p
+                      className={`whitespace-pre-line break-words text-sm leading-relaxed ${
+                        isDone ? 'text-[#6B7280] line-through' : 'text-[#111827]'
+                      }`}
+                    >
+                      {detailNote.content}
+                    </p>
+                  </div>
+
+                  {/* Quick Checklist Toggle */}
+                  <button
+                    type="button"
+                    disabled={isToggling}
+                    onClick={() => void handleToggleDone(detailNote)}
+                    className={`flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border px-3 text-xs font-semibold transition-colors disabled:opacity-60 ${
+                      isDone
+                        ? 'border-[#FDE68A] bg-[#FFFBEB] text-[#92400E] hover:bg-[#FEF3C7]'
+                        : 'border-[#0F766E] bg-[#F0FDFA] text-[#0F766E] hover:bg-[#CCFBF1]/70'
+                    }`}
+                  >
+                    {isToggling ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Check className="h-4 w-4" />
+                    )}
+                    <span>
+                      {isDone ? 'Tandai Kembali Belum Beres' : 'Tandai Selesai / Sudah Beres'}
+                    </span>
+                  </button>
+
+                  {/* Creator & Edit History */}
+                  <div className="space-y-1 rounded-xl border border-[#F3F4F6] bg-white px-3.5 py-2.5 text-[11px] text-[#6B7280]">
+                    <p>
+                      Dibuat oleh{' '}
+                      <span className="font-semibold text-[#374151]">
+                        {detailNote.createdByName}
+                      </span>{' '}
+                      · {formatDateTime(detailNote.createdAt)}
+                    </p>
+                    {wasEdited && (
+                      <p>
+                        Diperbarui oleh{' '}
+                        <span className="font-semibold text-[#374151]">
+                          {detailNote.updatedByName}
+                        </span>{' '}
+                        · {formatDateTime(detailNote.updatedAt)}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {/* Sticky Footer */}
+                <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[#E5E7EB] bg-white px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] sm:px-5">
+                  <button
+                    type="button"
+                    disabled={deletingId === detailNote.id}
+                    onClick={() => setDeleteTarget(detailNote)}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3 text-xs font-semibold text-[#B91C1C] transition-colors hover:bg-[#FEE2E2] disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Hapus</span>
+                  </button>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setDetailNoteId(null)}
+                      className="min-h-[40px] rounded-xl border border-[#E5E7EB] bg-white px-3.5 text-xs font-semibold text-[#374151] hover:bg-[#F3F4F6]"
+                    >
+                      Tutup
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = detailNote;
+                        setDetailNoteId(null);
+                        openEditModal(target);
+                      }}
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#0F766E] px-4 text-xs font-semibold text-white hover:bg-[#115E59]"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                      <span>Edit Catatan</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </ModalPortal>
+        );
+      })()}
 
       {/* Add / Edit Modal */}
       {modalOpen && (

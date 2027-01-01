@@ -23,6 +23,7 @@ import {
   Loader2,
   RotateCcw,
   Search,
+  Calendar,
 } from 'lucide-react';
 import {
   AttendanceSubmission,
@@ -97,13 +98,20 @@ interface WalletViewProps {
   onRejectWithdrawRequest: (req: WalletWithdrawRequest, ownerNote: string) => Promise<void>;
 }
 
-function getTodayDateInput(): string {
+function getOffsetDateInput(offsetDays = 0): string {
   const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
   const year = d.getFullYear();
   const month = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
 }
+
+function getTodayDateInput(): string {
+  return getOffsetDateInput(0);
+}
+
+type DateFilterMode = 'all' | 'today' | 'yesterday' | 'single' | 'range';
 
 function renderWalletIcon(icon: WalletIconKey, className = 'h-5 w-5') {
   switch (icon) {
@@ -163,8 +171,12 @@ export function WalletView({
   const [activeSection, setActiveSection] = useState<WalletSectionTab>('business');
   // Active wallet filter ('all' or specific walletId)
   const [selectedWalletFilter, setSelectedWalletFilter] = useState<string>('all');
-  // Search & pagination state for mutation table
+  // Search, date filter & pagination state for mutation table
   const [mutationSearch, setMutationSearch] = useState<string>('');
+  const [dateFilterMode, setDateFilterMode] = useState<DateFilterMode>('all');
+  const [filterDateSingle, setFilterDateSingle] = useState<string>('');
+  const [filterDateFrom, setFilterDateFrom] = useState<string>('');
+  const [filterDateTo, setFilterDateTo] = useState<string>('');
   const [mutationPage, setMutationPage] = useState<number>(1);
   const [mutationPageSize, setMutationPageSize] = useState<number>(10);
 
@@ -182,7 +194,8 @@ export function WalletView({
   const [deleteWalletTarget, setDeleteWalletTarget] = useState<WalletItem | null>(null);
   const [deleteTrxTarget, setDeleteTrxTarget] = useState<WalletTransaction | null>(null);
 
-  // Mutation & Transfer form state
+  // Mutation & Transfer modal/form state
+  const [mutationModalOpen, setMutationModalOpen] = useState(false);
   const [formMode, setFormMode] = useState<MutationFormMode>('expense');
   const [trxWalletId, setTrxWalletId] = useState<string>(() => wallets[0]?.id ?? '');
   const [transferFromWalletId, setTransferFromWalletId] = useState<string>(
@@ -258,6 +271,30 @@ export function WalletView({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [editingTrx, proofPreviewTrx]);
+
+  // Close catat mutasi modal on Escape (when proof lightbox is not open & not submitting)
+  useEffect(() => {
+    if (!mutationModalOpen || proofPreviewTrx || transferSubmitting) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMutationModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [mutationModalOpen, proofPreviewTrx, transferSubmitting]);
+
+  const openMutationModal = (mode: MutationFormMode) => {
+    setFormMode(mode);
+    if (mode === 'income' || mode === 'expense') {
+      setTrxType(mode);
+    }
+    setTrxError(null);
+    setAddingCategory(false);
+    setNewCategoryError(null);
+    setShowCalcMobile(false);
+    setMutationModalOpen(true);
+  };
 
   // Keep selected wallet filter & form walletIds valid when wallets change
   useEffect(() => {
@@ -401,13 +438,82 @@ export function WalletView({
     });
   }, [walletTransactions, selectedWalletFilter]);
 
-  // Search-filtered mutations (real-time across wallet, type, category/source, note, amount, date)
+  // Normalized date filter bounds & active period label
+  const dateFilterBounds = useMemo(() => {
+    const todayStr = getTodayDateInput();
+    const yesterdayStr = getOffsetDateInput(-1);
+
+    if (dateFilterMode === 'today') {
+      return {
+        start: todayStr,
+        end: todayStr,
+        isActive: true,
+        label: formatDateOnly(`${todayStr}T00:00:00`),
+      };
+    }
+    if (dateFilterMode === 'yesterday') {
+      return {
+        start: yesterdayStr,
+        end: yesterdayStr,
+        isActive: true,
+        label: formatDateOnly(`${yesterdayStr}T00:00:00`),
+      };
+    }
+    if (dateFilterMode === 'single' && filterDateSingle) {
+      return {
+        start: filterDateSingle,
+        end: filterDateSingle,
+        isActive: true,
+        label: formatDateOnly(`${filterDateSingle}T00:00:00`),
+      };
+    }
+    if (dateFilterMode === 'range' && (filterDateFrom || filterDateTo)) {
+      let start: string | null = filterDateFrom || null;
+      let end: string | null = filterDateTo || null;
+      if (start && end && start > end) {
+        const tmp = start;
+        start = end;
+        end = tmp;
+      }
+      const label =
+        start && end
+          ? start === end
+            ? formatDateOnly(`${start}T00:00:00`)
+            : `${formatDateOnly(`${start}T00:00:00`)} – ${formatDateOnly(`${end}T00:00:00`)}`
+          : start
+            ? `Mulai ${formatDateOnly(`${start}T00:00:00`)}`
+            : `s.d. ${formatDateOnly(`${end!}T00:00:00`)}`;
+      return {
+        start,
+        end,
+        isActive: true,
+        label,
+      };
+    }
+    return {
+      start: null as string | null,
+      end: null as string | null,
+      isActive: false,
+      label: 'Semua Waktu',
+    };
+  }, [dateFilterMode, filterDateSingle, filterDateFrom, filterDateTo]);
+
+  const hasMutationFilters = Boolean(mutationSearch.trim() || dateFilterBounds.isActive);
+
+  // Date-filtered + search-filtered mutations (real-time across wallet, date, type, category/source, note, amount)
   const displayedTransactions = useMemo(() => {
     const rawQuery = mutationSearch.trim().toLowerCase();
-    if (!rawQuery) return walletFilteredTransactions;
     const digitsQuery = rawQuery.replace(/[^\d]/g, '');
 
     return walletFilteredTransactions.filter((trx) => {
+      if (dateFilterBounds.isActive) {
+        if (!trx.date) return false;
+        if (dateFilterBounds.start && trx.date < dateFilterBounds.start) return false;
+        if (dateFilterBounds.end && trx.date > dateFilterBounds.end) return false;
+      }
+
+      if (!rawQuery) return true;
+
       const walletName = walletStatsMap.get(trx.walletId)?.wallet?.name ?? '';
       const counterpartName =
         trx.counterpartWalletName ||
@@ -455,12 +561,20 @@ export function WalletView({
       if (digitsQuery.length > 0 && amountRaw.includes(digitsQuery)) return true;
       return false;
     });
-  }, [walletFilteredTransactions, mutationSearch, walletStatsMap]);
+  }, [walletFilteredTransactions, dateFilterBounds, mutationSearch, walletStatsMap]);
 
-  // Reset pagination to page 1 when wallet filter, search query, or page size changes
+  // Reset pagination to page 1 when wallet filter, date filter, search query, or page size changes
   useEffect(() => {
     setMutationPage(1);
-  }, [selectedWalletFilter, mutationSearch, mutationPageSize]);
+  }, [
+    selectedWalletFilter,
+    mutationSearch,
+    dateFilterMode,
+    filterDateSingle,
+    filterDateFrom,
+    filterDateTo,
+    mutationPageSize,
+  ]);
 
   const totalMutationPages = Math.max(
     1,
@@ -473,10 +587,76 @@ export function WalletView({
     return displayedTransactions.slice(start, start + mutationPageSize);
   }, [displayedTransactions, safeMutationPage, mutationPageSize]);
 
+  // Recomputed running balance strictly across displayed rows when any filter is active
+  const { displayedRunningBalanceMap, filteredSummaryTotals } = useMemo(() => {
+    if (!hasMutationFilters) {
+      return {
+        displayedRunningBalanceMap: runningBalanceMap,
+        filteredSummaryTotals: null as null | { totalIn: number; totalOut: number; net: number },
+      };
+    }
+
+    const chronological = [...displayedTransactions].sort((a, b) => {
+      if (a.date !== b.date) return a.date.localeCompare(b.date);
+      return a.createdAt.localeCompare(b.createdAt);
+    });
+
+    const filteredRunningMap = new Map<string, number>();
+    let running = 0;
+    let totalIn = 0;
+    let totalOut = 0;
+
+    for (const trx of chronological) {
+      const isInflow = trx.type === 'income' || trx.type === 'transfer_in';
+      if (selectedWalletFilter === 'all') {
+        if (trx.type === 'income') totalIn += trx.amount;
+        else if (trx.type === 'expense') totalOut += trx.amount;
+      } else {
+        if (isInflow) totalIn += trx.amount;
+        else totalOut += trx.amount;
+      }
+
+      running += isInflow ? trx.amount : -trx.amount;
+      filteredRunningMap.set(trx.id, running);
+    }
+
+    return {
+      displayedRunningBalanceMap: filteredRunningMap,
+      filteredSummaryTotals: {
+        totalIn,
+        totalOut,
+        net: totalIn - totalOut,
+      },
+    };
+  }, [
+    hasMutationFilters,
+    runningBalanceMap,
+    displayedTransactions,
+    selectedWalletFilter,
+  ]);
+
   const activeSummary = useMemo(() => {
+    const baseLabel =
+      selectedWalletFilter === 'all'
+        ? 'Semua Dompet'
+        : walletStatsMap.get(selectedWalletFilter)?.wallet.name ?? 'Dompet';
+
+    if (filteredSummaryTotals) {
+      return {
+        label: baseLabel,
+        isFiltered: true,
+        initial: 0,
+        totalIn: filteredSummaryTotals.totalIn,
+        totalOut: filteredSummaryTotals.totalOut,
+        ending: filteredSummaryTotals.net,
+        count: displayedTransactions.length,
+      };
+    }
+
     if (selectedWalletFilter === 'all') {
       return {
-        label: 'Semua Dompet',
+        label: baseLabel,
+        isFiltered: false,
         initial: totalsAll.initial,
         totalIn: totalsAll.totalIn,
         totalOut: totalsAll.totalOut,
@@ -487,7 +667,8 @@ export function WalletView({
     const stat = walletStatsMap.get(selectedWalletFilter);
     if (!stat) {
       return {
-        label: 'Dompet',
+        label: baseLabel,
+        isFiltered: false,
         initial: 0,
         totalIn: 0,
         totalOut: 0,
@@ -497,13 +678,60 @@ export function WalletView({
     }
     return {
       label: stat.wallet.name,
+      isFiltered: false,
       initial: stat.wallet.initialBalance,
       totalIn: stat.totalIn,
       totalOut: stat.totalOut,
       ending: stat.endingBalance,
       count: stat.mutationCount,
     };
-  }, [selectedWalletFilter, totalsAll, walletStatsMap]);
+  }, [
+    selectedWalletFilter,
+    totalsAll,
+    walletStatsMap,
+    filteredSummaryTotals,
+    displayedTransactions.length,
+  ]);
+
+  const handleSelectDatePreset = (preset: 'all' | 'today' | 'yesterday' | 'range') => {
+    if (preset === 'all') {
+      setDateFilterMode('all');
+      setFilterDateSingle('');
+      setFilterDateFrom('');
+      setFilterDateTo('');
+      return;
+    }
+    if (preset === 'today') {
+      const today = getTodayDateInput();
+      setDateFilterMode('today');
+      setFilterDateSingle(today);
+      setFilterDateFrom(today);
+      setFilterDateTo(today);
+      return;
+    }
+    if (preset === 'yesterday') {
+      const yesterday = getOffsetDateInput(-1);
+      setDateFilterMode('yesterday');
+      setFilterDateSingle(yesterday);
+      setFilterDateFrom(yesterday);
+      setFilterDateTo(yesterday);
+      return;
+    }
+    setDateFilterMode('range');
+    if (!filterDateFrom && !filterDateTo) {
+      const today = getTodayDateInput();
+      setFilterDateFrom(today);
+      setFilterDateTo(today);
+    }
+  };
+
+  const handleResetMutationFilters = () => {
+    setMutationSearch('');
+    setDateFilterMode('all');
+    setFilterDateSingle('');
+    setFilterDateFrom('');
+    setFilterDateTo('');
+  };
 
   if (!userProfile || userProfile.role !== 'owner' || !userProfile.isActive) {
     return <OwnerAccessDenied featureName="Dompet" userProfile={userProfile} />;
@@ -738,6 +966,8 @@ export function WalletView({
           setTrxNote('');
           handleClearProof();
           setCalcResetSignal((n) => n + 1);
+          setShowCalcMobile(false);
+          setMutationModalOpen(false);
         } catch (err) {
           setTrxError(
             err instanceof Error
@@ -787,6 +1017,8 @@ export function WalletView({
         setTrxNote('');
         handleClearProof();
         setCalcResetSignal((n) => n + 1);
+        setShowCalcMobile(false);
+        setMutationModalOpen(false);
       } catch (err) {
         setTrxError(
           err instanceof Error ? err.message : 'Gagal memproses transfer antar dompet.'
@@ -825,7 +1057,12 @@ export function WalletView({
     setTrxNote('');
     handleClearProof();
     setTrxError(null);
+    setAddingCategory(false);
+    setNewCategoryName('');
+    setNewCategoryError(null);
     setCalcResetSignal((n) => n + 1);
+    setShowCalcMobile(false);
+    setMutationModalOpen(false);
   };
 
   // Handlers for Edit Mutation Modal
@@ -950,7 +1187,7 @@ export function WalletView({
             <button
               type="button"
               onClick={openAddWalletModal}
-              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#0F766E] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#115E59] active:scale-[0.98]"
+              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[#D1D5DB] bg-white px-4 text-sm font-semibold text-[#111827] transition-colors hover:bg-[#F3F4F6] active:scale-[0.98]"
             >
               <Plus className="h-4 w-4" />
               <span>Tambah Dompet</span>
@@ -1025,14 +1262,26 @@ export function WalletView({
         </div>
       ) : (
       <>
+      {/* Primary Action Trigger: + Input Transaksi */}
+      <div className="mt-5 flex">
+        <button
+          type="button"
+          onClick={() => openMutationModal(formMode)}
+          className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#0F766E] px-5 text-sm font-bold text-white shadow-xs transition-all hover:bg-[#115E59] active:scale-[0.98] sm:w-auto"
+        >
+          <Plus className="h-4 w-4 shrink-0" />
+          <span>Input Transaksi</span>
+        </button>
+      </div>
+
       {/* Summary & Wallet Cards */}
-      <section className="mt-6" aria-label="Ringkasan saldo dompet">
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+      <section className="mt-5" aria-label="Ringkasan saldo dompet">
+        <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4 lg:gap-3">
           {/* Aggregate Total Card */}
           <button
             type="button"
             onClick={() => handleSelectWalletFilter('all')}
-            className={`flex flex-col justify-between rounded-2xl border p-5 text-left transition-colors ${
+            className={`col-span-2 flex min-w-0 flex-col justify-between rounded-2xl border p-5 text-left transition-colors ${
               selectedWalletFilter === 'all'
                 ? 'border-[#0F766E] bg-[#111827] text-white'
                 : 'border-[#111827] bg-[#111827] text-white hover:bg-[#1F2937]'
@@ -1043,79 +1292,68 @@ export function WalletView({
                 <span className="text-xs font-semibold tracking-wider text-[#9CA3AF] uppercase">
                   Total Saldo Semua Dompet
                 </span>
-                <Wallet className="h-4 w-4 text-[#5EEAD4]" />
+                <Wallet className="h-4 w-4 shrink-0 text-[#5EEAD4]" />
               </div>
-              <p className="mt-3 font-mono text-2xl font-bold tracking-tight text-white tabular-nums">
+              <p className="mt-3 truncate font-mono text-2xl font-bold tracking-tight text-white tabular-nums">
                 {formatRupiah(totalsAll.ending)}
               </p>
             </div>
             <div className="mt-4 grid grid-cols-2 gap-3 border-t border-white/10 pt-3 text-xs">
-              <div>
+              <div className="min-w-0">
                 <span className="text-[#9CA3AF]">Total Masuk</span>
-                <p className="mt-0.5 font-mono font-semibold text-[#5EEAD4] tabular-nums">
+                <p className="mt-0.5 truncate font-mono font-semibold text-[#5EEAD4] tabular-nums">
                   +{formatPlainNumber(totalsAll.totalIn)}
                 </p>
               </div>
-              <div>
+              <div className="min-w-0">
                 <span className="text-[#9CA3AF]">Total Keluar</span>
-                <p className="mt-0.5 font-mono font-semibold text-[#FCA5A5] tabular-nums">
+                <p className="mt-0.5 truncate font-mono font-semibold text-[#FCA5A5] tabular-nums">
                   -{formatPlainNumber(totalsAll.totalOut)}
                 </p>
               </div>
             </div>
           </button>
 
-          {/* Individual Wallet Cards */}
+          {/* Individual Wallet Cards (Compact) */}
           {walletStatsList.map(({ wallet, totalIn, totalOut, endingBalance, mutationCount }) => {
             const isSelected = selectedWalletFilter === wallet.id;
             return (
               <div
                 key={wallet.id}
-                className={`flex flex-col justify-between rounded-2xl border bg-white p-5 transition-colors ${
+                className={`flex min-w-0 flex-col justify-between rounded-xl border bg-white p-3 transition-colors ${
                   isSelected
                     ? 'border-[#0F766E] ring-1 ring-[#0F766E]'
                     : 'border-[#E5E7EB] hover:border-[#D1D5DB]'
                 }`}
               >
-                <div>
-                  <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center justify-between gap-1.5">
                     <button
                       type="button"
                       onClick={() => handleSelectWalletFilter(wallet.id)}
-                      className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-white sm:h-8 sm:w-8"
+                      style={{ backgroundColor: wallet.color }}
+                      aria-label={`Pilih dompet ${wallet.name}`}
                     >
-                      <span
-                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white"
-                        style={{ backgroundColor: wallet.color }}
-                      >
-                        {renderWalletIcon(wallet.icon, 'h-5 w-5')}
-                      </span>
-                      <div className="min-w-0">
-                        <h2 className="truncate font-display text-base font-bold text-[#111827]">
-                          {wallet.name}
-                        </h2>
-                        <p className="truncate text-xs text-[#6B7280]">
-                          {wallet.description || `${mutationCount} mutasi tercatat`}
-                        </p>
-                      </div>
+                      {renderWalletIcon(wallet.icon, 'h-3.5 w-3.5 sm:h-4 sm:w-4')}
                     </button>
 
-                    <div className="flex shrink-0 items-center gap-1">
+                    <div className="flex shrink-0 items-center gap-0.5">
                       <button
                         type="button"
                         onClick={() => openEditWalletModal(wallet)}
-                        className="flex h-8 w-8 items-center justify-center rounded-lg text-[#6B7280] transition-colors hover:bg-[#F3F4F6] hover:text-[#111827]"
+                        className="flex h-6 w-6 items-center justify-center rounded-md text-[#6B7280] transition-colors hover:bg-[#F3F4F6] hover:text-[#111827] sm:h-7 sm:w-7"
                         aria-label={`Edit dompet ${wallet.name}`}
                       >
-                        <Pencil className="h-3.5 w-3.5" />
+                        <Pencil className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
                       </button>
                       <button
                         type="button"
                         onClick={() => setDeleteWalletTarget(wallet)}
-                        className="flex h-8 w-8 items-center justify-center rounded-lg text-[#6B7280] transition-colors hover:bg-[#FEF2F2] hover:text-[#B91C1C]"
+                        className="flex h-6 w-6 items-center justify-center rounded-md text-[#6B7280] transition-colors hover:bg-[#FEF2F2] hover:text-[#B91C1C] sm:h-7 sm:w-7"
                         aria-label={`Hapus dompet ${wallet.name}`}
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <Trash2 className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
                       </button>
                     </div>
                   </div>
@@ -1123,11 +1361,19 @@ export function WalletView({
                   <button
                     type="button"
                     onClick={() => handleSelectWalletFilter(wallet.id)}
-                    className="mt-4 block w-full text-left"
+                    className="mt-2 block w-full min-w-0 text-left"
                   >
-                    <span className="text-[11px] font-semibold text-[#6B7280]">Saldo Akhir</span>
+                    <h2 className="truncate font-display text-xs font-bold text-[#111827] sm:text-sm">
+                      {wallet.name}
+                    </h2>
+                    <p className="truncate text-[10px] text-[#6B7280] sm:text-[11px]">
+                      {wallet.description || `${mutationCount} mutasi tercatat`}
+                    </p>
+                    <span className="mt-2 block text-[10px] font-semibold tracking-wide text-[#6B7280] uppercase">
+                      Saldo Akhir
+                    </span>
                     <p
-                      className={`mt-0.5 font-mono text-xl font-bold tracking-tight tabular-nums ${
+                      className={`truncate font-mono text-sm font-bold tracking-tight tabular-nums sm:text-base ${
                         endingBalance < 0 ? 'text-[#B91C1C]' : 'text-[#111827]'
                       }`}
                     >
@@ -1136,16 +1382,16 @@ export function WalletView({
                   </button>
                 </div>
 
-                <div className="mt-4 grid grid-cols-2 gap-3 border-t border-[#F3F4F6] pt-3 text-xs">
-                  <div>
-                    <span className="text-[#6B7280]">Masuk</span>
-                    <p className="mt-0.5 font-mono font-semibold text-[#0F766E] tabular-nums">
+                <div className="mt-2.5 flex flex-col gap-0.5 border-t border-[#F3F4F6] pt-2 text-[11px] sm:grid sm:grid-cols-2 sm:gap-2">
+                  <div className="flex min-w-0 items-center justify-between gap-1 sm:block">
+                    <span className="shrink-0 text-[#6B7280]">Masuk</span>
+                    <p className="truncate font-mono font-semibold text-[#0F766E] tabular-nums">
                       +{formatPlainNumber(totalIn)}
                     </p>
                   </div>
-                  <div>
-                    <span className="text-[#6B7280]">Keluar</span>
-                    <p className="mt-0.5 font-mono font-semibold text-[#B91C1C] tabular-nums">
+                  <div className="flex min-w-0 items-center justify-between gap-1 sm:block">
+                    <span className="shrink-0 text-[#6B7280]">Keluar</span>
+                    <p className="truncate font-mono font-semibold text-[#B91C1C] tabular-nums">
                       -{formatPlainNumber(totalOut)}
                     </p>
                   </div>
@@ -1155,7 +1401,7 @@ export function WalletView({
           })}
 
           {wallets.length === 0 && (
-            <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[#D1D5DB] bg-white p-6 text-center sm:col-span-1 lg:col-span-2 xl:col-span-3">
+            <div className="col-span-2 flex flex-col items-center justify-center rounded-2xl border border-dashed border-[#D1D5DB] bg-white p-6 text-center lg:col-span-2">
               <Wallet className="h-7 w-7 text-[#9CA3AF]" />
               <p className="mt-2 text-sm font-semibold text-[#111827]">
                 Belum ada dompet yang dibuat
@@ -1186,88 +1432,138 @@ export function WalletView({
         onDeleteNote={onDeleteWalletNote}
       />
 
-      {/* Input Pemasukan / Pengeluaran / Transfer + Mini Calculator */}
-      <section className="mt-6 rounded-2xl border border-[#E5E7EB] bg-white p-5 sm:p-6">
-        <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h2 className="font-display text-lg font-bold text-[#111827]">
-              {formMode === 'transfer'
-                ? 'Transfer Antar Dompet'
-                : 'Catat Pemasukan / Pengeluaran'}
-            </h2>
-            <p className="text-xs text-[#6B7280]">
-              {formMode === 'transfer'
-                ? 'Pindahkan saldo antar dompet secara atomik tanpa mengubah total saldo semua dompet.'
-                : 'Saldo dompet otomatis diperbarui setiap kali mutasi disimpan.'}
-            </p>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setShowCalcMobile((prev) => !prev)}
-            className="mt-2 inline-flex min-h-[38px] items-center justify-center gap-1.5 self-start rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] px-3 text-xs font-semibold text-[#111827] hover:bg-[#F3F4F6] lg:hidden"
+      {/* Catat Mutasi Dompet Modal (Portal) */}
+      {mutationModalOpen && (
+        <ModalPortal>
+          <div
+            className="animate-sekop-backdrop no-print fixed inset-0 z-[999] flex items-end justify-center bg-black/50 p-2 backdrop-blur-[2px] sm:items-center sm:p-4 print:hidden"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="wallet-mutation-modal-title"
+            onClick={() => {
+              if (!transferSubmitting) setMutationModalOpen(false);
+            }}
           >
-            <Calculator className="h-4 w-4 text-[#0F766E]" />
-            <span>{showCalcMobile ? 'Sembunyikan Kalkulator' : 'Buka Kalkulator'}</span>
-          </button>
-        </div>
+            <div
+              className="animate-sekop-modal flex max-h-[88dvh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Sticky Header: Title + Close + Tab Switcher */}
+              <div className="shrink-0 space-y-3 border-b border-[#E5E7EB] bg-white px-4 py-3.5 sm:px-5">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <h2
+                      id="wallet-mutation-modal-title"
+                      className="font-display text-base font-bold text-[#111827] sm:text-lg"
+                    >
+                      Catat Mutasi Dompet
+                    </h2>
+                    <p className="mt-0.5 text-xs text-[#6B7280]">
+                      {formMode === 'transfer'
+                        ? 'Pindahkan saldo antar dompet atau ke akun kasir secara atomik.'
+                        : 'Saldo dompet otomatis diperbarui setiap kali mutasi disimpan.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={transferSubmitting}
+                    onClick={() => setMutationModalOpen(false)}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#6B7280] transition-colors hover:bg-[#F3F4F6] hover:text-[#111827] disabled:opacity-50"
+                    aria-label="Tutup modal catat mutasi"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
 
-        <div className="mt-5 grid gap-6 lg:grid-cols-[1fr_300px]">
-          <form onSubmit={(e) => void handleMutationSubmit(e)} className="space-y-4">
-            {/* Segmented Type Selector (Pemasukan | Pengeluaran | Transfer) */}
-            <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-[#F3F4F6] p-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setFormMode('income');
-                  setTrxType('income');
-                  if (trxError) setTrxError(null);
-                }}
-                className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition-colors sm:gap-2 sm:text-sm ${
-                  formMode === 'income'
-                    ? 'bg-[#0F766E] text-white shadow-xs'
-                    : 'text-[#4B5563] hover:text-[#111827]'
-                }`}
-              >
-                <ArrowDownLeft className="h-4 w-4 shrink-0" />
-                <span>Pemasukan</span>
-              </button>
+                {/* Segmented Type Selector (Pemasukan | Pengeluaran | Transfer) */}
+                <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-[#F3F4F6] p-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFormMode('income');
+                      setTrxType('income');
+                      if (trxError) setTrxError(null);
+                    }}
+                    className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition-colors sm:gap-2 sm:text-sm ${
+                      formMode === 'income'
+                        ? 'bg-[#0F766E] text-white shadow-xs'
+                        : 'text-[#4B5563] hover:text-[#111827]'
+                    }`}
+                  >
+                    <ArrowDownLeft className="h-4 w-4 shrink-0" />
+                    <span>Pemasukan</span>
+                  </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setFormMode('expense');
-                  setTrxType('expense');
-                  if (trxError) setTrxError(null);
-                }}
-                className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition-colors sm:gap-2 sm:text-sm ${
-                  formMode === 'expense'
-                    ? 'bg-[#B91C1C] text-white shadow-xs'
-                    : 'text-[#4B5563] hover:text-[#111827]'
-                }`}
-              >
-                <ArrowUpRight className="h-4 w-4 shrink-0" />
-                <span>Pengeluaran</span>
-              </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFormMode('expense');
+                      setTrxType('expense');
+                      if (trxError) setTrxError(null);
+                    }}
+                    className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition-colors sm:gap-2 sm:text-sm ${
+                      formMode === 'expense'
+                        ? 'bg-[#B91C1C] text-white shadow-xs'
+                        : 'text-[#4B5563] hover:text-[#111827]'
+                    }`}
+                  >
+                    <ArrowUpRight className="h-4 w-4 shrink-0" />
+                    <span>Pengeluaran</span>
+                  </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setFormMode('transfer');
-                  if (trxError) setTrxError(null);
-                }}
-                className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition-colors sm:gap-2 sm:text-sm ${
-                  formMode === 'transfer'
-                    ? 'bg-[#1D4ED8] text-white shadow-xs'
-                    : 'text-[#4B5563] hover:text-[#111827]'
-                }`}
-              >
-                <ArrowLeftRight className="h-4 w-4 shrink-0" />
-                <span>Transfer</span>
-              </button>
-            </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFormMode('transfer');
+                      if (trxError) setTrxError(null);
+                    }}
+                    className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition-colors sm:gap-2 sm:text-sm ${
+                      formMode === 'transfer'
+                        ? 'bg-[#1D4ED8] text-white shadow-xs'
+                        : 'text-[#4B5563] hover:text-[#111827]'
+                    }`}
+                  >
+                    <ArrowLeftRight className="h-4 w-4 shrink-0" />
+                    <span>Transfer</span>
+                  </button>
+                </div>
+              </div>
 
-            {formMode === 'transfer' ? (
+              {/* Scrollable Body: Form (Left) + Calculator (Right on desktop, toggleable on mobile) */}
+              <div className="pos-scroll flex-1 overflow-y-auto p-4 sm:p-5">
+                {/* Mobile Calculator Toggle */}
+                <div className="mb-3 lg:hidden">
+                  <button
+                    type="button"
+                    onClick={() => setShowCalcMobile((prev) => !prev)}
+                    className="inline-flex min-h-[38px] w-full items-center justify-center gap-2 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] px-3 text-xs font-semibold text-[#111827] transition-colors hover:bg-[#F3F4F6]"
+                  >
+                    <Calculator className="h-4 w-4 text-[#0F766E]" />
+                    <span>
+                      {showCalcMobile
+                        ? 'Sembunyikan Kalkulator Nominal'
+                        : 'Buka Kalkulator Nominal Mutasi'}
+                    </span>
+                  </button>
+
+                  {showCalcMobile && (
+                    <div className="mt-3">
+                      <MiniCalculator
+                        onUseResult={handleUseCalcResult}
+                        currentTotal={parsedTrxAmount}
+                        resetSignal={calcResetSignal}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid gap-5 lg:grid-cols-[1fr_285px]">
+                  <form
+                    id="wallet-mutation-form"
+                    onSubmit={(e) => void handleMutationSubmit(e)}
+                    className="space-y-4"
+                  >
+                    {formMode === 'transfer' ? (
               <>
                 {/* Tipe Tujuan Transfer: Dompet Bisnis vs Akun Kasir */}
                 <div>
@@ -1953,87 +2249,116 @@ export function WalletView({
               </div>
             )}
 
-            <button
-              type="submit"
-              disabled={
-                trxProofLoading ||
-                transferSubmitting ||
-                (formMode === 'transfer'
-                  ? transferTargetType === 'cashier'
-                    ? wallets.length === 0 ||
-                      activeCashierUsers.length === 0 ||
-                      transferInsufficient
-                    : wallets.length < 2 || transferInsufficient
-                  : wallets.length === 0)
-              }
-              className={`flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl px-5 text-sm font-bold text-white transition-colors active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 ${
-                formMode === 'transfer'
-                  ? transferTargetType === 'cashier'
-                    ? 'bg-[#0F766E] hover:bg-[#115E59]'
-                    : 'bg-[#1D4ED8] hover:bg-[#1E40AF]'
-                  : formMode === 'income'
-                    ? 'bg-[#0F766E] hover:bg-[#115E59]'
-                    : 'bg-[#B91C1C] hover:bg-[#991B1B]'
-              }`}
-            >
-              {formMode === 'transfer' ? (
-                transferSubmitting ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>Memproses Transfer...</span>
-                  </>
-                ) : (
-                  <>
-                    <ArrowLeftRight className="h-4 w-4" />
-                    <span>
-                      {transferTargetType === 'cashier'
-                        ? 'Transfer ke Akun Kasir'
-                        : 'Proses Transfer'}
-                    </span>
-                  </>
-                )
-              ) : formMode === 'income' ? (
-                <>
-                  <ArrowDownLeft className="h-4 w-4" />
-                  <span>Simpan Pemasukan</span>
-                </>
-              ) : (
-                <>
-                  <ArrowUpRight className="h-4 w-4" />
-                  <span>Simpan Pengeluaran</span>
-                </>
-              )}
-            </button>
-          </form>
+                  </form>
 
-          {/* Integrated Mini Calculator */}
-          <div className={showCalcMobile ? 'block' : 'hidden lg:block'}>
-            <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-[#374151]">
-              <Calculator className="h-4 w-4 text-[#0F766E]" />
-              <span>Kalkulator Nominal Mutasi</span>
+                  {/* Integrated Mini Calculator (Desktop right column) */}
+                  <div className="hidden lg:block">
+                    <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-[#374151]">
+                      <Calculator className="h-4 w-4 text-[#0F766E]" />
+                      <span>Kalkulator Nominal Mutasi</span>
+                    </div>
+                    <MiniCalculator
+                      onUseResult={handleUseCalcResult}
+                      currentTotal={parsedTrxAmount}
+                      resetSignal={calcResetSignal}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Sticky Footer: Batal + Submit Button */}
+              <div className="flex shrink-0 items-center gap-2.5 border-t border-[#E5E7EB] bg-white px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] sm:px-5">
+                <button
+                  type="button"
+                  disabled={transferSubmitting}
+                  onClick={() => setMutationModalOpen(false)}
+                  className="min-h-[44px] rounded-xl border border-[#D1D5DB] bg-white px-4 text-sm font-semibold text-[#374151] transition-colors hover:bg-[#F3F4F6] disabled:opacity-50 sm:px-6"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  form="wallet-mutation-form"
+                  disabled={
+                    trxProofLoading ||
+                    transferSubmitting ||
+                    (formMode === 'transfer'
+                      ? transferTargetType === 'cashier'
+                        ? wallets.length === 0 ||
+                          activeCashierUsers.length === 0 ||
+                          transferInsufficient
+                        : wallets.length < 2 || transferInsufficient
+                      : wallets.length === 0)
+                  }
+                  className={`flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl px-5 text-sm font-bold text-white transition-colors active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 ${
+                    formMode === 'transfer'
+                      ? transferTargetType === 'cashier'
+                        ? 'bg-[#0F766E] hover:bg-[#115E59]'
+                        : 'bg-[#1D4ED8] hover:bg-[#1E40AF]'
+                      : formMode === 'income'
+                        ? 'bg-[#0F766E] hover:bg-[#115E59]'
+                        : 'bg-[#B91C1C] hover:bg-[#991B1B]'
+                  }`}
+                >
+                  {formMode === 'transfer' ? (
+                    transferSubmitting ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        <span>Memproses Transfer...</span>
+                      </>
+                    ) : (
+                      <>
+                        <ArrowLeftRight className="h-4 w-4" />
+                        <span>
+                          {transferTargetType === 'cashier'
+                            ? 'Transfer ke Akun Kasir'
+                            : 'Proses Transfer'}
+                        </span>
+                      </>
+                    )
+                  ) : formMode === 'income' ? (
+                    <>
+                      <ArrowDownLeft className="h-4 w-4" />
+                      <span>Simpan Pemasukan</span>
+                    </>
+                  ) : (
+                    <>
+                      <ArrowUpRight className="h-4 w-4" />
+                      <span>Simpan Pengeluaran</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
-            <MiniCalculator
-              onUseResult={handleUseCalcResult}
-              currentTotal={parsedTrxAmount}
-              resetSignal={calcResetSignal}
-            />
           </div>
-        </div>
-      </section>
+        </ModalPortal>
+      )}
 
       {/* Filter & Laporan Tabel per Dompet */}
       <section className="mt-6 rounded-2xl border border-[#E5E7EB] bg-white p-5 sm:p-6">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h2 className="font-display text-lg font-bold text-[#111827]">
-              Laporan Mutasi Dompet
-            </h2>
-            <p className="text-xs text-[#6B7280]">
-              Pilih tab dompet untuk memantau saldo awal, total masuk/keluar, dan saldo berjalan.
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="font-display text-lg font-bold text-[#111827]">
+                Laporan Mutasi Dompet
+              </h2>
+              <span
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
+                  dateFilterBounds.isActive
+                    ? 'border-[#CCFBF1] bg-[#F0FDFA] text-[#0F766E]'
+                    : 'border-[#E5E7EB] bg-[#F9FAFB] text-[#4B5563]'
+                }`}
+              >
+                <Calendar className="h-3 w-3 shrink-0" />
+                <span>Periode: {dateFilterBounds.label}</span>
+              </span>
+            </div>
+            <p className="mt-0.5 text-xs text-[#6B7280]">
+              Pilih dompet, periode tanggal, atau kata kunci untuk memantau masuk/keluar dan arus saldo berjalan.
             </p>
           </div>
           <span className="text-xs font-semibold text-[#6B7280] tabular-nums">
-            {mutationSearch.trim()
+            {hasMutationFilters
               ? `${displayedTransactions.length} dari ${walletFilteredTransactions.length} mutasi`
               : `${walletFilteredTransactions.length} mutasi tercatat`}
           </span>
@@ -2085,14 +2410,163 @@ export function WalletView({
           })}
         </div>
 
-        {/* Per-Wallet Summary Strip */}
+        {/* Search & Date Filter Toolbar */}
+        <div className="mt-4 flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="relative min-w-0 flex-1 lg:max-w-sm">
+            <Search
+              className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#6B7280]"
+              aria-hidden="true"
+            />
+            <input
+              id="wallet-mutation-search"
+              type="text"
+              value={mutationSearch}
+              onChange={(e) => setMutationSearch(e.target.value)}
+              placeholder="Cari dompet, kategori, catatan, nominal..."
+              aria-label="Cari mutasi dompet"
+              className="min-h-[40px] w-full rounded-xl border border-[#D1D5DB] bg-white py-2 pr-9 pl-10 text-xs font-medium text-[#111827] placeholder:text-[#9CA3AF] focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none"
+            />
+            {mutationSearch && (
+              <button
+                type="button"
+                onClick={() => setMutationSearch('')}
+                aria-label="Hapus pencarian mutasi"
+                className="absolute top-1/2 right-2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-[#6B7280] transition-colors hover:bg-[#F3F4F6] hover:text-[#111827]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Quick Preset Buttons */}
+            <div
+              className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-1"
+              role="group"
+              aria-label="Preset filter tanggal mutasi"
+            >
+              <button
+                type="button"
+                onClick={() => handleSelectDatePreset('all')}
+                className={`min-h-[32px] rounded-lg px-2.5 text-xs font-semibold transition-colors ${
+                  dateFilterMode === 'all'
+                    ? 'bg-[#111827] text-white shadow-xs'
+                    : 'text-[#4B5563] hover:bg-white hover:text-[#111827]'
+                }`}
+              >
+                Semua
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectDatePreset('today')}
+                className={`min-h-[32px] rounded-lg px-2.5 text-xs font-semibold transition-colors ${
+                  dateFilterMode === 'today'
+                    ? 'bg-[#0F766E] text-white shadow-xs'
+                    : 'text-[#4B5563] hover:bg-white hover:text-[#111827]'
+                }`}
+              >
+                Hari Ini
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectDatePreset('yesterday')}
+                className={`min-h-[32px] rounded-lg px-2.5 text-xs font-semibold transition-colors ${
+                  dateFilterMode === 'yesterday'
+                    ? 'bg-[#0F766E] text-white shadow-xs'
+                    : 'text-[#4B5563] hover:bg-white hover:text-[#111827]'
+                }`}
+              >
+                Kemarin
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectDatePreset('range')}
+                className={`min-h-[32px] rounded-lg px-2.5 text-xs font-semibold transition-colors ${
+                  dateFilterMode === 'range'
+                    ? 'bg-[#0F766E] text-white shadow-xs'
+                    : 'text-[#4B5563] hover:bg-white hover:text-[#111827]'
+                }`}
+              >
+                Rentang
+              </button>
+            </div>
+
+            {/* Single Date Input or Date Range Inputs */}
+            {dateFilterMode === 'range' ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#6B7280]">
+                  <span>Dari</span>
+                  <input
+                    type="date"
+                    aria-label="Dari Tanggal"
+                    value={filterDateFrom}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setFilterDateFrom(val);
+                      if (!val && !filterDateTo) setDateFilterMode('all');
+                      else setDateFilterMode('range');
+                    }}
+                    className="min-h-[38px] rounded-xl border border-[#D1D5DB] bg-white px-2.5 text-xs font-medium text-[#111827] focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none"
+                  />
+                </label>
+                <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#6B7280]">
+                  <span>Sampai</span>
+                  <input
+                    type="date"
+                    aria-label="Sampai Tanggal"
+                    value={filterDateTo}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setFilterDateTo(val);
+                      if (!filterDateFrom && !val) setDateFilterMode('all');
+                      else setDateFilterMode('range');
+                    }}
+                    className="min-h-[38px] rounded-xl border border-[#D1D5DB] bg-white px-2.5 text-xs font-medium text-[#111827] focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none"
+                  />
+                </label>
+              </div>
+            ) : (
+              <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#6B7280]">
+                <span>Tanggal</span>
+                <input
+                  type="date"
+                  aria-label="Filter 1 Tanggal"
+                  value={filterDateSingle}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setFilterDateSingle(val);
+                    setDateFilterMode(val ? 'single' : 'all');
+                  }}
+                  className="min-h-[38px] rounded-xl border border-[#D1D5DB] bg-white px-2.5 text-xs font-medium text-[#111827] focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none"
+                />
+              </label>
+            )}
+
+            {hasMutationFilters && (
+              <button
+                type="button"
+                onClick={handleResetMutationFilters}
+                className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-[#D1D5DB] bg-white px-3 text-xs font-semibold text-[#374151] transition-colors hover:bg-[#F3F4F6] hover:text-[#111827]"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>Reset</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Synchronized Per-Wallet / Period Summary Strip */}
         <div className="mt-4 grid grid-cols-2 gap-3 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-4 sm:grid-cols-4">
           <div>
             <span className="text-[11px] font-semibold text-[#6B7280]">
-              Saldo Awal ({activeSummary.label})
+              {activeSummary.isFiltered
+                ? 'Baris Ditampilkan'
+                : `Saldo Awal (${activeSummary.label})`}
             </span>
             <p className="mt-0.5 font-mono text-sm font-bold text-[#111827] tabular-nums sm:text-base">
-              {formatRupiah(activeSummary.initial)}
+              {activeSummary.isFiltered
+                ? `${activeSummary.count} mutasi`
+                : formatRupiah(activeSummary.initial)}
             </p>
           </div>
           <div>
@@ -2108,53 +2582,22 @@ export function WalletView({
             </p>
           </div>
           <div>
-            <span className="text-[11px] font-semibold text-[#6B7280]">Saldo Akhir</span>
+            <span className="text-[11px] font-semibold text-[#6B7280]">
+              {activeSummary.isFiltered ? 'Arus Bersih Periode' : 'Saldo Akhir'}
+            </span>
             <p
               className={`mt-0.5 font-mono text-sm font-bold tabular-nums sm:text-base ${
-                activeSummary.ending < 0 ? 'text-[#B91C1C]' : 'text-[#111827]'
+                activeSummary.ending < 0
+                  ? 'text-[#B91C1C]'
+                  : activeSummary.isFiltered && activeSummary.ending > 0
+                    ? 'text-[#0F766E]'
+                    : 'text-[#111827]'
               }`}
             >
+              {activeSummary.isFiltered && activeSummary.ending > 0 ? '+' : ''}
               {formatRupiah(activeSummary.ending)}
             </p>
           </div>
-        </div>
-
-        {/* Search Toolbar */}
-        <div className="mt-4 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="relative flex-1 sm:max-w-md">
-            <Search
-              className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#6B7280]"
-              aria-hidden="true"
-            />
-            <input
-              id="wallet-mutation-search"
-              type="text"
-              value={mutationSearch}
-              onChange={(e) => setMutationSearch(e.target.value)}
-              placeholder="Cari dompet, jenis, kategori, catatan, atau nominal..."
-              aria-label="Cari mutasi dompet"
-              className="min-h-[42px] w-full rounded-xl border border-[#D1D5DB] bg-white py-2 pr-9 pl-10 text-xs font-medium text-[#111827] placeholder:text-[#9CA3AF] focus:border-[#0F766E] focus:ring-2 focus:ring-[#0F766E]/15 focus:outline-none sm:text-sm"
-            />
-            {mutationSearch && (
-              <button
-                type="button"
-                onClick={() => setMutationSearch('')}
-                aria-label="Hapus pencarian mutasi"
-                className="absolute top-1/2 right-2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-[#6B7280] transition-colors hover:bg-[#F3F4F6] hover:text-[#111827]"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
-          {mutationSearch.trim() && (
-            <p className="text-xs text-[#6B7280] tabular-nums">
-              Hasil pencarian:{' '}
-              <span className="font-semibold text-[#111827]">
-                {displayedTransactions.length}
-              </span>{' '}
-              mutasi cocok (ringkasan saldo di atas tetap menampilkan seluruh data dompet).
-            </p>
-          )}
         </div>
 
         {/* Desktop Table */}
@@ -2180,22 +2623,35 @@ export function WalletView({
                     colSpan={selectedWalletFilter === 'all' ? 9 : 8}
                     className="py-10 text-center text-sm text-[#6B7280]"
                   >
-                    {mutationSearch.trim() ? (
-                      <div className="space-y-2">
+                    {hasMutationFilters ? (
+                      <div className="space-y-2.5">
                         <p>
-                          Tidak ada mutasi yang cocok dengan pencarian{' '}
-                          <span className="font-semibold text-[#111827]">
-                            &quot;{mutationSearch.trim()}&quot;
-                          </span>
+                          Tidak ada mutasi ditemukan
+                          {dateFilterBounds.isActive ? (
+                            <>
+                              {' '}pada periode{' '}
+                              <span className="font-semibold text-[#111827]">
+                                {dateFilterBounds.label}
+                              </span>
+                            </>
+                          ) : null}
+                          {mutationSearch.trim() ? (
+                            <>
+                              {' '}untuk pencarian{' '}
+                              <span className="font-semibold text-[#111827]">
+                                &quot;{mutationSearch.trim()}&quot;
+                              </span>
+                            </>
+                          ) : null}
                           .
                         </p>
                         <button
                           type="button"
-                          onClick={() => setMutationSearch('')}
-                          className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[#D1D5DB] bg-white px-3 text-xs font-semibold text-[#111827] hover:bg-[#F3F4F6]"
+                          onClick={handleResetMutationFilters}
+                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#0F766E] bg-[#F0FDFA] px-3.5 text-xs font-semibold text-[#0F766E] transition-colors hover:bg-[#CCFBF1]/70"
                         >
-                          <X className="h-3.5 w-3.5" />
-                          <span>Hapus Pencarian</span>
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          <span>Tampilkan Semua</span>
                         </button>
                       </div>
                     ) : (
@@ -2206,7 +2662,7 @@ export function WalletView({
               ) : (
                 paginatedTransactions.map((trx) => {
                   const walletObj = walletStatsMap.get(trx.walletId)?.wallet;
-                  const runningBal = runningBalanceMap.get(trx.id) ?? 0;
+                  const runningBal = displayedRunningBalanceMap.get(trx.id) ?? 0;
                   const isTransfer =
                     trx.type === 'transfer_in' || trx.type === 'transfer_out';
                   const isInflow =
@@ -2332,22 +2788,35 @@ export function WalletView({
         <div className="mt-4 space-y-2.5 md:hidden">
           {paginatedTransactions.length === 0 ? (
             <div className="rounded-xl border border-dashed border-[#D1D5DB] px-4 py-8 text-center text-xs text-[#6B7280]">
-              {mutationSearch.trim() ? (
-                <div className="space-y-2">
+              {hasMutationFilters ? (
+                <div className="space-y-2.5">
                   <p>
-                    Tidak ada mutasi yang cocok dengan pencarian{' '}
-                    <span className="font-semibold text-[#111827]">
-                      &quot;{mutationSearch.trim()}&quot;
-                    </span>
+                    Tidak ada mutasi ditemukan
+                    {dateFilterBounds.isActive ? (
+                      <>
+                        {' '}pada periode{' '}
+                        <span className="font-semibold text-[#111827]">
+                          {dateFilterBounds.label}
+                        </span>
+                      </>
+                    ) : null}
+                    {mutationSearch.trim() ? (
+                      <>
+                        {' '}untuk pencarian{' '}
+                        <span className="font-semibold text-[#111827]">
+                          &quot;{mutationSearch.trim()}&quot;
+                        </span>
+                      </>
+                    ) : null}
                     .
                   </p>
                   <button
                     type="button"
-                    onClick={() => setMutationSearch('')}
-                    className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[#D1D5DB] bg-white px-3 text-xs font-semibold text-[#111827] hover:bg-[#F3F4F6]"
+                    onClick={handleResetMutationFilters}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#0F766E] bg-[#F0FDFA] px-3.5 text-xs font-semibold text-[#0F766E] transition-colors hover:bg-[#CCFBF1]/70"
                   >
-                    <X className="h-3.5 w-3.5" />
-                    <span>Hapus Pencarian</span>
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>Tampilkan Semua</span>
                   </button>
                 </div>
               ) : (
@@ -2357,7 +2826,7 @@ export function WalletView({
           ) : (
             paginatedTransactions.map((trx) => {
               const walletObj = walletStatsMap.get(trx.walletId)?.wallet;
-              const runningBal = runningBalanceMap.get(trx.id) ?? 0;
+              const runningBal = displayedRunningBalanceMap.get(trx.id) ?? 0;
               const isTransfer =
                 trx.type === 'transfer_in' || trx.type === 'transfer_out';
               const isInflow =
